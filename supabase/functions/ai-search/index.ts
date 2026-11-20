@@ -72,6 +72,185 @@ function mergeWithMiProducts(catalogProducts: any[], miProducts: any[]): any[] {
   return result
 }
 
+// ── Compatibilidades aprovadas (product_compatibilities) ──
+// A página do produto já exibe esses vínculos (CompatibleAccessoriesSection),
+// mas a busca de IA não consultava a tabela: com intent `accessory` o código
+// só fazia products.slice(0,4) e o filtro por palavra do nome rodava apenas em
+// query genérica. Resultado: "acessórios para Sony FX5" devolvia produtos Sony
+// aleatórios. Este resolvedor troca a busca por palavra-chave pelos vínculos
+// aprovados do produto citado na query.
+const COMPAT_INTENT_RE =
+  /acess[oó]ri|accessor|compat[ií]ve|compatib|controle[s]?\s+(?:para|do|da)|pe[cç]a[s]?\s+(?:para|do|da)/i
+
+const COMPAT_GENERIC_WORDS = new Set([
+  'acessorio',
+  'acessorios',
+  'acessório',
+  'acessórios',
+  'accessory',
+  'accessories',
+  'compativel',
+  'compatíveis',
+  'compatível',
+  'compatibilidade',
+  'compatibility',
+  'controle',
+  'controles',
+  'peca',
+  'pecas',
+  'peça',
+  'peças',
+  'para',
+  'pra',
+  'pro',
+  'do',
+  'da',
+  'dos',
+  'das',
+  'de',
+  'o',
+  'a',
+  'os',
+  'as',
+  'um',
+  'uma',
+  'que',
+  'qual',
+  'quais',
+  'tem',
+  'ter',
+  'the',
+  'for',
+  'with',
+  'and',
+  'of',
+  'to',
+  'camera',
+  'câmera',
+  'cameras',
+  'câmeras',
+  'produto',
+  'produtos',
+  'opcao',
+  'opcoes',
+  'opção',
+  'opções',
+  'melhores',
+  'melhor',
+  'quero',
+  'preciso',
+  'gostaria',
+  'lista',
+  'ver',
+  'mostrar',
+  'mostra',
+  'existe',
+  'existem',
+  'todos',
+  'todas',
+])
+
+function compatTokens(query: string): string[] {
+  return (query || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s.-]/gu, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/^[.-]+|[.-]+$/g, ''))
+    .filter((t) => t.length >= 2 && !COMPAT_GENERIC_WORDS.has(t))
+}
+
+async function findAnchorProductIds(supabase: any, query: string): Promise<string[]> {
+  const tokens = compatTokens(query)
+  if (tokens.length === 0) return []
+
+  const byTokens = async (ts: string[]): Promise<string[]> => {
+    let q = supabase.from('products').select('id').eq('is_discontinued', false).limit(8)
+    for (const t of ts) q = q.ilike('name', `%${t}%`)
+    const { data, error } = await q
+    if (error || !data) return []
+    return data.map((r: any) => r.id)
+  }
+
+  let ids = await byTokens(tokens)
+  if (ids.length > 0) return ids
+
+  // 2a tentativa: só os tokens que parecem código de modelo (têm dígito)
+  const codes = tokens.filter((t) => /\d/.test(t))
+  if (codes.length > 0) {
+    ids = await byTokens(codes)
+    if (ids.length > 0) return ids
+  }
+
+  // último recurso: o token mais específico (mais longo)
+  if (tokens.length > 1) {
+    const longest = [...tokens].sort((a, b) => b.length - a.length)[0]
+    ids = await byTokens([longest])
+  }
+  return ids
+}
+
+async function resolveCompatProducts(
+  supabase: any,
+  query: string,
+  currentProductId?: string | null,
+  classificationIntent?: string | null,
+): Promise<any[]> {
+  const wantsAccessories =
+    classificationIntent === 'accessory' ||
+    classificationIntent === 'compatibility' ||
+    COMPAT_INTENT_RE.test(query || '')
+  if (!wantsAccessories) return []
+
+  let anchorIds: string[] = currentProductId ? [currentProductId] : []
+  if (anchorIds.length === 0) anchorIds = await findAnchorProductIds(supabase, query)
+  if (anchorIds.length === 0) {
+    console.log('[compat] nenhum produto-ancora encontrado na query')
+    return []
+  }
+
+  const { data: rows, error } = await supabase
+    .from('product_compatibilities')
+    .select('accessory_id')
+    .in('product_id', anchorIds)
+    .eq('status', 'aprovado')
+
+  if (error || !rows || rows.length === 0) {
+    console.log(
+      `[compat] sem vinculos aprovados para as ancoras ${anchorIds.join(',')} err=${error?.message || 'none'}`,
+    )
+    return []
+  }
+
+  const ids = [...new Set(rows.map((r: any) => r.accessory_id))].filter(Boolean)
+  if (ids.length === 0) return []
+
+  const { data: prods, error: fetchError } = await supabase
+    .from('products')
+    .select(
+      'id, name, sku, category, description, technical_info, image_url, price_usd, price_brl, price_nationalized_sales, price_nationalized_currency, price_usa_rebate, weight, is_discontinued, is_accessory, manufacturer_id, manufacturers(name)',
+    )
+    .in('id', ids as string[])
+
+  if (fetchError || !prods) {
+    console.log('[compat] falha ao carregar produtos dos vinculos:', fetchError?.message)
+    return []
+  }
+
+  const alive = prods.filter((p: any) => p.is_discontinued !== true)
+  // `is_accessory` é confiável em parte do catálogo (URSA: 19 de 51 são
+  // acessórios, o resto são lentes) e não é em outra (FX5: os 55 aprovados
+  // estão com a flag false). Só restringe quando a flag distingue algo.
+  const flagged = alive.filter((p: any) => p.is_accessory === true)
+  const chosen = flagged.length > 0 ? flagged : alive
+
+  chosen.sort((a: any, b: any) => (Number(a.price_usd) || 0) - (Number(b.price_usd) || 0))
+
+  console.log(
+    `[compat] ancoras=${anchorIds.length} aprovados=${ids.length} vivos=${alive.length} flag=${flagged.length} usados=${chosen.length}`,
+  )
+  return chosen
+}
+
 const OUT_OF_SCOPE_MESSAGE =
   'Desculpe, só posso responder perguntas relacionadas com o nosso catálogo de produtos e serviços.'
 
@@ -1265,6 +1444,32 @@ Deno.serve(async (req: Request) => {
           // ═══ Relevance filter unificado: usa o mesmo resultado do motor de relevância ═══
           // Se após a curadoria balanceada houver produtos, featured e cards já estão calibrados.
           // Degradação graciosa garante que featured nunca fique vazio se o catálogo continha produtos.
+          // ═══ ACESSÓRIOS APROVADOS (product_compatibilities) ═══
+          // Roda depois da curadoria de propósito: quando a query pede
+          // acessórios de um produto do catálogo, o vínculo aprovado manda
+          // e a busca por palavra-chave é descartada.
+          try {
+            const compatProducts = await resolveCompatProducts(
+              supabase,
+              originalQuery,
+              lastReferencedProductId,
+              classificationIntent,
+            )
+            if (compatProducts.length > 0) {
+              level1Products = compatProducts
+              featured = compatProducts
+              cards = compatProducts
+              console.log(
+                `[compat] usando ${compatProducts.length} vinculos aprovados: ${compatProducts
+                  .slice(0, 6)
+                  .map((p: any) => p.name)
+                  .join(' | ')}`,
+              )
+            }
+          } catch (compatErr) {
+            console.error('[compat] erro ao resolver compatibilidades:', compatErr)
+          }
+
           if (featured.length === 0 && level1Products.length > 0) {
             console.log(
               '[relevance-filter] featured was empty after curation, falling back to top level1Products',

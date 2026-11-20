@@ -223,7 +223,22 @@ export const productService = {
     const { data, error } = await supabase.functions.invoke('extract-product-bhphoto', {
       body: { url },
     })
-    if (error) throw error
+    if (error) {
+      // A edge devolve 422 com { error, incomplete, attempts } quando a ficha não veio
+      // completa em 3 tentativas. Sem ler o corpo, o usuário veria só
+      // "Edge Function returned a non-2xx status code" e não saberia que nada foi gravado.
+      let detail = ''
+      try {
+        const ctx: any = (error as any).context
+        if (ctx && typeof ctx.json === 'function') {
+          const body = await ctx.json()
+          detail = typeof body?.error === 'string' ? body.error : ''
+        }
+      } catch {
+        // corpo não é JSON: cai na mensagem genérica
+      }
+      throw new Error(detail || error.message || 'Falha ao extrair dados da B&H.')
+    }
     if (data?.error) throw new Error(data.error)
     if (data && typeof data.sku === 'string') {
       const isSony = isSonyBrand(data.extracted_brand) || isSonyBrand(data.manufacturer)

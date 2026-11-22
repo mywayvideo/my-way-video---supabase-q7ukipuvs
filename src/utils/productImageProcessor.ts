@@ -43,6 +43,36 @@ function hasColorVariants(product: ProductImageInfo, allProducts: ProductImageIn
   )
 }
 
+/**
+ * Codecs pelos quais o modelo escreve o produto no texto.
+ *
+ * O catálogo guarda o nome comercial completo ("Sony FX3A Full-Frame Cinema
+ * Camera"); a resposta usa o modelo ("Sony FX3A") ou só o código ("FX3A").
+ * Sem isso, nem a foto entra nem o card "Produtos Mencionados" aparece.
+ */
+function extractNameCodecs(name: string): string[] {
+  if (!name) return []
+  const out: string[] = []
+  const tokens = name.match(/[A-Za-z][A-Za-z0-9-]*\d[A-Za-z0-9-]*/g) || []
+  const brandMatch = name.match(
+    /^(Sony|Canon|Nikon|Panasonic|Blackmagic|DJI|Fujifilm|Sigma|Tamron|Zeiss|Rode|Sennheiser|Shure|Atomos|Aputure|Datavideo|E-Image|Laowa|SmallHD|Teradek|Hollyland|Godox)\b/i,
+  )
+  const brand = brandMatch ? brandMatch[1] : ''
+  for (const t of tokens) {
+    const clean = t.replace(/-$/, '')
+    if (clean.length < 2) continue
+    if (brand) out.push(`${brand} ${clean}`)
+    if (/\d{2,}/.test(clean) || clean.length >= 3) out.push(clean)
+  }
+  const seen = new Set<string>()
+  return out.filter((t) => {
+    const k = t.toLowerCase()
+    if (seen.has(k) || k.length < 3) return false
+    seen.add(k)
+    return true
+  })
+}
+
 function isValidImageUrl(url: string | null | undefined): boolean {
   if (!url || typeof url !== 'string') return false
   const trimmed = url.trim()
@@ -335,11 +365,16 @@ function insertImagesByName(
       continue
     }
 
+    // O texto do modelo usa o código ("Sony FX3A"), não o nome comercial
+    // completo do catálogo. Sem os codecs, nada casa e a foto não entra.
     const searchTerms: string[] = [product.name]
     if (!hasVariants && displayName !== product.name) searchTerms.push(displayName)
     const modelCode = extractModelCode(product.name)
     if (!hasVariants && modelCode && modelCode.toLowerCase() !== displayName.toLowerCase()) {
       searchTerms.push(modelCode)
+    }
+    for (const codec of extractNameCodecs(displayName)) {
+      if (!searchTerms.some((s) => s.toLowerCase() === codec.toLowerCase())) searchTerms.push(codec)
     }
 
     const inserted = matchAndInsert(
@@ -579,6 +614,10 @@ function scanMentionedProducts(content: string, products: ProductImageInfo[]): s
     const modelCode = extractModelCode(product.name)
     if (!hasVariants && modelCode && modelCode.toLowerCase() !== displayName.toLowerCase()) {
       searchTerms.push(modelCode)
+    }
+
+    for (const codec of extractNameCodecs(displayName)) {
+      if (!searchTerms.some((s) => s.toLowerCase() === codec.toLowerCase())) searchTerms.push(codec)
     }
 
     let found = false

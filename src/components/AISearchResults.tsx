@@ -70,24 +70,51 @@ export function AISearchResults({
 
     debugGroup('AISearchResults:productImages', `resultContentLen=${safeLen(result.content)}`)
 
+    // O backend devolve referenced_internal_products como LISTA DE STRINGS (ids),
+    // não como objetos. Ler só `refs` deixava images=[] e nenhuma foto inline.
+    // Fonte correta: `products` (que traz name + image_url) + refs objetos,
+    // se algum dia voltarem como objeto.
     const refs = result.referenced_internal_products || []
-    debugLog('AISearchResults:referenced_internal_products', `count=${refs.length}`)
-    refs.forEach((item: any) => {
-      if (typeof item === 'object' && item !== null && item.name && item.image_url) {
-        const proxied = getProxiedImageUrl(item.image_url) || item.image_url
-        images.push({
-          name: item.name,
-          image_url: proxied,
-          id: item.id,
-        })
-        debugLog(
-          'AISearchResults:collectedImage',
-          `source=ref name="${item.name}" id=${item.id} originalUrl=${item.image_url?.substring(0, 80)} proxiedUrl=${proxied?.substring(0, 80)}`,
-        )
-      }
-    })
+    const grounded = (result as any).products || []
+    const refObjects = refs.filter((r: any) => typeof r === 'object' && r !== null)
+    const refIdSet = new Set(refs.filter((r: any) => typeof r === 'string').map((r: string) => r))
 
-    debugLog('AISearchResults:totalCollectedImages', `count=${images.length}`)
+    debugLog(
+      'AISearchResults:sources',
+      `refs=${refs.length} (objetos=${refObjects.length}, ids=${refIdSet.size}) products=${grounded.length}`,
+    )
+
+    const seen = new Set<string>()
+    const push = (item: any, source: string) => {
+      if (!item || typeof item !== 'object') return
+      const id = item.id
+      if (!id || seen.has(id)) return
+      const name = item.name
+      const imageUrl = item.image_url || item.imageUrl
+      if (!name || !imageUrl) {
+        debugLog(
+          'AISearchResults:skipImage',
+          `source=${source} id=${id} reason=${!name ? 'sem name' : 'sem image_url'}`,
+        )
+        return
+      }
+      seen.add(id)
+      const proxied = getProxiedImageUrl(imageUrl) || imageUrl
+      images.push({ name, image_url: proxied, id })
+      debugLog(
+        'AISearchResults:collectedImage',
+        `source=${source} name="${name}" id=${id} proxiedUrl=${proxied?.substring(0, 80)}`,
+      )
+    }
+
+    // products primeiro: é o que carrega ficha e imagem
+    grounded.forEach((p: any) => push(p, 'products'))
+    refObjects.forEach((p: any) => push(p, 'ref-object'))
+
+    debugLog(
+      'AISearchResults:totalCollectedImages',
+      `count=${images.length} (products=${grounded.length}, refObjects=${refObjects.length})`,
+    )
     debugGroupEnd()
 
     return images

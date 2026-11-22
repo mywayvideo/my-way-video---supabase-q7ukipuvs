@@ -54,6 +54,40 @@ function normalizeProductName(name: string): string {
     .toLowerCase()
 }
 
+/**
+ * Codecs pelos quais o modelo realmente escreve o produto no texto.
+ *
+ * O catálogo usa o nome comercial completo ("Sony FX3A Full-Frame Cinema
+ * Camera"); a resposta usa o modelo ("Sony FX3A") ou só o código ("FX3A").
+ * Sem esses codecs o fallback de imagem não acha nada e a foto não entra.
+ *
+ * Devolve, do mais para o menos específico: marca+modelo e modelo puro.
+ */
+function extractNameCodecs(name: string): string[] {
+  if (!name) return []
+  const out: string[] = []
+  // token alfanumérico que tenha ao menos um dígito, ex.: FX3A, C50, BP-A60, ATEM4
+  const tokens = name.match(/[A-Za-z][A-Za-z0-9-]*\\d[A-Za-z0-9-]*/g) || []
+  const brandMatch = name.match(
+    /^(Sony|Canon|Nikon|Panasonic|Blackmagic|DJI|Fujifilm|Sigma|Tamron|Zeiss|Rode|Sennheiser|Shure|Atomos|Aputure|Datavideo|E-Image|Laowa|SmallHD|Teradek|Hollyland|Godox)\\b/i,
+  )
+  const brand = brandMatch ? brandMatch[1] : ''
+  for (const t of tokens) {
+    const clean = t.replace(/-$/, '')
+    if (clean.length < 2) continue
+    if (brand) out.push(`${brand} ${clean}`)
+    if (/\\d{2,}/.test(clean) || clean.length >= 3) out.push(clean)
+  }
+  // remove duplicados preservando a ordem e termos muito genéricos
+  const seen = new Set<string>()
+  return out.filter((t) => {
+    const k = t.toLowerCase()
+    if (seen.has(k) || k.length < 3) return false
+    seen.add(k)
+    return true
+  })
+}
+
 function mergeWithMiProducts(catalogProducts: any[], miProducts: any[]): any[] {
   if (!miProducts || miProducts.length === 0) return catalogProducts
   const seenIds = new Set(catalogProducts.map((p: any) => p.id))
@@ -1822,14 +1856,43 @@ Deno.serve(async (req: Request) => {
           const normalizedName = productName.replace(/\s*\([^)]*\)\s*/g, '').trim()
           if (!normalizedName) continue
 
-          const escapedName = normalizedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-          const nameRegex = new RegExp(escapedName, 'i')
-          const nameMatch = nameRegex.exec(result.content)
-          if (!nameMatch) continue
+          // O texto do modelo NUNCA repete o nome comercial completo do catálogo
+          // ("Sony FX3A Full-Frame Cinema Camera"); ele escreve o modelo
+          // ("Sony FX3A") ou um sufixo. Casar pelo nome inteiro devolvia 0 fotos.
+          // Ordem: nome completo -> nome sem parênteses -> codecs do modelo
+          // (marca + código com dígitos) -> código puro, que é o mais preciso.
+          const codecs = extractNameCodecs(normalizedName)
+          const candidates = [productName, normalizedName, ...codecs]
+          let nameMatch: RegExpExecArray | null = null
+          let matchedTerm = ''
+          for (const term of candidates) {
+            const t = (term || '').trim()
+            if (t.length < 3) continue
+            if (t.length === 3 && !/\\d/.test(t)) continue
+            const escapedName = t.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')
+            // limite de palavra quando o termo termina em alfanumérico
+            const tail = /[a-zA-Z0-9_]$/.test(t) ? '\\\\b' : ''
+            const nameRegex = new RegExp(`\\\\b${escapedName}${tail}`, 'i')
+            const m = nameRegex.exec(result.content)
+            if (m) {
+              nameMatch = m
+              matchedTerm = t
+              break
+            }
+          }
+          if (!nameMatch) {
+            console.log(
+              `[IMG-FALLBACK] sem match no texto: id=${productId} name="${productName}" tentativas=${JSON.stringify(candidates.map((c: string) => (c || '').slice(0, 40)))}`,
+            )
+            continue
+          }
+          console.log(
+            `[IMG-FALLBACK] match id=${productId} termo="${matchedTerm}" pos=${nameMatch.index}`,
+          )
 
           let insertPos = nameMatch.index
           const beforeName = result.content.slice(0, nameMatch.index)
-          const formatTokenMatch = beforeName.match(/(\*{1,2}|#{1,4}\s*)$/)
+          const formatTokenMatch = beforeName.match(/(\\*{1,2}|#{1,4}\\s*)$/)
           if (formatTokenMatch) {
             insertPos = nameMatch.index - formatTokenMatch[0].length
           }

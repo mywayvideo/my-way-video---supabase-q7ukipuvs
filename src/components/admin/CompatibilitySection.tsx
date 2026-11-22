@@ -26,6 +26,32 @@ import {
  *    remover (a remoção se faz pelo lado dono do vínculo).
  */
 
+/**
+ * Selo do STATUS do vínculo.
+ *
+ * Antes desta tela a equipe de catálogo não via status nenhum: as 38 linhas
+ * 'sugerido' criadas em 17/11/2026 ficaram invisíveis por 5 dias porque nada
+ * aqui filtrava ou mostrava status. A rotina automática grava em 'sugerido';
+ * é aqui que vira 'aprovado' ou 'rejeitado'.
+ */
+function statusBadge(link: CompatibilityLink) {
+  if (link.status === 'sugerido') {
+    return (
+      <span className="bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-200 px-1.5 py-0.5 rounded text-[10px] font-semibold">
+        Sugerido
+      </span>
+    )
+  }
+  if (link.status === 'rejeitado') {
+    return (
+      <span className="bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 px-1.5 py-0.5 rounded text-[10px] font-semibold">
+        Rejeitado
+      </span>
+    )
+  }
+  return null
+}
+
 function origemBadge(link: CompatibilityLink) {
   if (link.origem === 'ai') {
     return (
@@ -95,6 +121,26 @@ export function CompatibilitySection({ productId }: { productId: string }) {
   }, [term, productId])
 
   const designatedIds = new Set(designados.map((l) => l.productId))
+
+  const decidir = async (link: CompatibilityLink, novo: 'aprovado' | 'rejeitado') => {
+    setBusyId(link.id)
+    try {
+      await compatibilityService.setLinkStatus(link.id, novo)
+      toast({
+        title: novo === 'aprovado' ? 'Vínculo aprovado' : 'Sugestão rejeitada',
+        description: `"${link.name}" ${novo === 'aprovado' ? 'agora aparece no site' : 'não será exibido'}.`,
+      })
+      await recarregar()
+    } catch (e: any) {
+      toast({
+        title: 'Não foi possível atualizar',
+        description: e?.message || 'Tente novamente.',
+        variant: 'destructive',
+      })
+    } finally {
+      setBusyId(null)
+    }
+  }
 
   const handleDesignate = async (candidate: CatalogSearchItem) => {
     setBusyId(candidate.id)
@@ -170,6 +216,31 @@ export function CompatibilitySection({ productId }: { productId: string }) {
                   {link.name}
                 </span>
                 {origemBadge(link)}
+                {statusBadge(link)}
+                {link.status === 'sugerido' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === link.id}
+                      onClick={() => decidir(link, 'aprovado')}
+                      className="ml-1 text-emerald-600 hover:text-emerald-500 font-semibold focus:outline-none disabled:opacity-50"
+                      aria-label={`Aprovar vínculo com ${link.name}`}
+                      title="Aprovar: passa a aparecer no site"
+                    >
+                      ✓
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === link.id}
+                      onClick={() => decidir(link, 'rejeitado')}
+                      className="text-muted-foreground hover:text-destructive font-semibold focus:outline-none disabled:opacity-50"
+                      aria-label={`Rejeitar sugestão de ${link.name}`}
+                      title="Rejeitar: não será exibido"
+                    >
+                      ✕
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   disabled={busyId === link.id}

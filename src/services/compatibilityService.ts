@@ -188,6 +188,22 @@ export const compatibilityService = {
     }
   },
 
+  /**
+   * Aprova ou rejeita um vínculo em status 'sugerido'.
+   *
+   * A rotina automática grava tudo como 'sugerido'. A decisão é da equipe de
+   * catálogo (papel catalog_manager/reviewer/admin) — a política de RLS
+   * `product_compatibilities_staff_decide` só permite UPDATE em linhas
+   * 'sugerido', então nada aqui consegue mexer no que já foi aprovado à mão.
+   */
+  async setLinkStatus(id: string, status: 'aprovado' | 'rejeitado'): Promise<void> {
+    const { error } = await (supabase as any)
+      .from(COMPATIBILITY_TABLE)
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq('id', id)
+    if (error) throw error
+  },
+
   /** Cria vínculo manual já aprovado (origem manual, status aprovado). */
   async addManualLink(accessoryId: string, productId: string): Promise<void> {
     if (accessoryId === productId) {

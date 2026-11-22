@@ -96,6 +96,79 @@ function buildSearchRegex(term: string): RegExp {
   return new RegExp(`\\b${escaped}`, 'i')
 }
 
+/**
+ * Pertence o id à família que o texto está descrevendo?
+ *
+ * O casamento é por nome, e "Sony FX5" casa DENTRO de "Sony FX5 Cinema Camera
+ * with XLR Handle Unit". Resultado: o texto "**Sony FX5**" recebia a foto da
+ * variante XLR (e depois, sem barra de seguimento, a da câmera base) em vez da
+ * foto do produto daquela seção. Vale também para Canon EOS R10 x R100.
+ *
+ * Regra: um card vizinho da MESMA linha só pode ilustrar aquele título se o
+ * primeiro código de modelo do título for igual ao do card, ou se o título
+ * nomear o card explicitamente (o nome do card aparece no título).
+ */
+/** Título de comparativo cita mais de um produto: não é seção de nenhum. */
+function comparisonTitle(line: string): boolean {
+  return /compara(?:tivo)?|\bvs\.?\b|versus/i.test(line)
+}
+
+function variantMatchesTitle(cardCode: string, cardParagraph: string, titleText: string): boolean {
+  const title = (titleText || '').trim()
+  if (!title) return false
+  if (comparisonTitle(title)) return false
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  const normTitle = norm(title)
+  const normPara = norm(cardParagraph)
+
+  // Título do produto = começo do nome do card. O que sobra no card decide se é
+  // variante: "with XLR Handle Unit" / "kit" / "bundle" indicam OUTRO produto.
+  // Ex.: título "Sony FX5" ilustra "Sony FX5 Cinema Camera" (resto neutro), mas
+  // NÃO ilustra "Sony FX5 Cinema Camera with XLR Handle Unit" (resto com "with").
+  const VARIANT_WORDS = /\b(with|com|kit|bundle|includes?|inclus[oa]s?)\b|\+/
+  if (normTitle === normPara) return true
+  if (normPara.startsWith(normTitle + ' ')) {
+    const resto = normPara.slice(normTitle.length).trim()
+    return !VARIANT_WORDS.test(resto)
+  }
+  // título mais específico que o card: só vale se o extra do título for neutro
+  if (normTitle.startsWith(normPara + ' ')) {
+    const resto = normTitle.slice(normPara.length).trim()
+    return !VARIANT_WORDS.test(resto)
+  }
+  return false
+}
+
+const SECTION_HEADING_RE = /an[áa]lise\s+por\s+produto|produtos?\s+mencionad|comparativo/i
+
+/**
+ * Título de PRODUTO mais próximo acima da linha, pulando tudo que não é título.
+ *
+ * A versão anterior subia só 8 linhas e parava no primeiro texto comum; numa
+ * ficha com muitos bullets ela retornava "" ou o cabeçalho da seção ("### Análise
+ * por Produto"), e a trava então bloqueava até o caso correto.
+ */
+function findTitleLineBefore(lines: string[], fromIdx: number): { idx: number; text: string } {
+  for (let j = fromIdx - 1; j >= 0; j--) {
+    const t = lines[j].trim()
+    if (!t) continue
+    if (IMG_TEST.test(t) || t.startsWith('|') || t.startsWith('-') || t.startsWith('* ')) continue
+    if (HEADING_RE.test(t) || BOLD_TITLE_RE.test(t)) {
+      // cabeçalho da seção não é título de produto
+      if (SECTION_HEADING_RE.test(t) && !comparisonTitle(t)) return { idx: j, text: '' }
+      return { idx: j, text: t }
+    }
+    // texto comum sem título de produto acima (ex.: parágrafo de introdução)
+    return { idx: j, text: '' }
+  }
+  return { idx: -1, text: '' }
+}
+
 const HEADING_RE = /^#{1,6}\s+/
 const IMG_TEST = /!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/
 const IMG_URL_RE = /!\[[^\]]*\]\(([^)]+)\)/
@@ -213,6 +286,8 @@ function matchAndInsert(
   displayName: string,
   productInsertMap: Map<string, number>,
   productId: string,
+  cardCodec: string = '',
+  cardParagraph: string = '',
 ): boolean {
   if (productInsertMap.has(productId)) {
     debugLog(
@@ -234,8 +309,17 @@ function matchAndInsert(
         continue
       }
       if (inCodeBlock || IMG_TEST.test(trimmed) || trimmed.startsWith('|')) continue
+      // título de comparativo cita os dois produtos: não é seção de produto
+      if (comparisonTitle(trimmed)) continue
       if (!regex.test(lines[i])) continue
       if (HEADING_RE.test(trimmed)) {
+        if (!variantMatchesTitle(cardCodec, cardParagraph, trimmed)) {
+          debugLog(
+            'matchAndInsert:variantMismatch',
+            `heading="${trimmed.slice(0, 48)}" card="${displayName.slice(0, 48)}" -> pulado`,
+          )
+          continue
+        }
         const paraEndIdx = findFirstParagraphEnd(lines, i)
         if (paraEndIdx >= 0) {
           lines.splice(paraEndIdx + 1, 0, '', `![${displayName}](${proxiedUrl})`, '')
@@ -255,6 +339,21 @@ function matchAndInsert(
         inCodeBlock = !inCodeBlock
         continue
       }
+      // Título do produto em NEGRITO ("**Sony FX5**") é o alvo principal: antes
+      // ele era pulado aqui e só sobrava a busca por linha comum.
+      if (BOLD_TITLE_RE.test(trimmed) && regex.test(trimmed)) {
+        if (!variantMatchesTitle(cardCodec, cardParagraph, trimmed)) {
+          debugLog(
+            'matchAndInsert:variantMismatch',
+            `boldTitle="${trimmed.slice(0, 44)}" card="${displayName.slice(0, 44)}" -> pulado`,
+          )
+          continue
+        }
+        if (hasImageNearby(lines, i + 1, 2)) continue
+        lines.splice(i + 1, 0, '', `![${displayName}](${proxiedUrl})`, '')
+        productInsertMap.set(productId, i + 2)
+        return true
+      }
       if (
         inCodeBlock ||
         HEADING_RE.test(trimmed) ||
@@ -265,6 +364,23 @@ function matchAndInsert(
       if (!regex.test(lines[i])) continue
       if (i + 1 < lines.length && HEADING_RE.test(lines[i + 1].trim())) continue
       if (hasImageNearby(lines, i + 1, 2)) continue
+      // Sem título de produto acima, a menção é introdução/rodapé: não é lugar
+      // de foto. Com título, ele precisa ser da mesma família do card.
+      const tituloAcima = findTitleLineBefore(lines, i)
+      if (!tituloAcima.text) {
+        debugLog(
+          'matchAndInsert:semTitulo',
+          `line=${i} card="${displayName.slice(0, 44)}" reason="sem título de produto acima"`,
+        )
+        continue
+      }
+      if (!variantMatchesTitle(cardCodec, cardParagraph, tituloAcima.text)) {
+        debugLog(
+          'matchAndInsert:variantMismatch',
+          `line=${i} title="${tituloAcima.text.slice(0, 44)}" card="${displayName.slice(0, 44)}" -> pulado`,
+        )
+        continue
+      }
       lines.splice(i + 1, 0, '', `![${displayName}](${proxiedUrl})`, '')
       productInsertMap.set(productId, i + 2)
       return true
@@ -384,6 +500,8 @@ function insertImagesByName(
       displayName,
       productInsertMap,
       product.id!,
+      (extractNameCodecs(displayName)[0] || '').toLowerCase(),
+      displayName.toLowerCase(),
     )
 
     if (inserted) {

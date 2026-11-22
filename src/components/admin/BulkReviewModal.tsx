@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { productService } from '@/services/productService'
+import { relatedProductsService } from '@/services/relatedProductsService'
 import {
   categoryImportStagingService,
   StagingProductItem,
@@ -200,7 +201,11 @@ export function BulkReviewModal({
           }
 
           try {
-            await productService.createProduct(payload)
+            const created = await productService.createProduct(payload)
+            // C2: importação em lote dispara os DOIS pipelines — similares e compatibilidade.
+            if (created?.id) {
+              relatedProductsService.triggerBackgroundGeneration(created.id)
+            }
             directMatchedCount++
           } catch (err: any) {
             newErrors[i] = err.message || 'Erro ao salvar'

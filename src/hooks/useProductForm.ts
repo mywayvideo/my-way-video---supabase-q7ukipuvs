@@ -632,9 +632,15 @@ export function useProductForm(props?: UseProductFormProps) {
         await productService.updateProduct(id!, payload)
         toast({ description: 'Produto e Rebates salvos com sucesso!' })
 
-        if (id && (nameChanged || descChanged || catChanged)) {
+        // C2: toda edição dispara os dois pipelines (similares + compatibilidade).
+        // Antes só disparava com nome/descrição/categoria alterados, então corrigir
+        // uma spec ou trocar o fabricante não gerava vínculo nenhum.
+        if (id) {
           relatedProductsService.triggerBackgroundGeneration(id)
         }
+        void nameChanged
+        void descChanged
+        void catChanged
       }
 
       if (props?.onSuccess) {

@@ -194,11 +194,20 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
           const entriesToUpsert: any[] = []
           for (const k of neededSpecs) {
             const val = parsed[k]
+            // C5: "Não aplicável" não é spec. Antes só se descartava '' e 'null',
+            // então "Não aplicável" (39 linhas em battery_system, 25 em media_slot)
+            // virava valor e o casamento passava por "ambos preenchidos".
+            const isNotApplicable = (s: string) =>
+              /^\s*(n[ãa]o\s*aplic[áa]vel|not\s*applicable|n\/?a|n\.a\.?|nenhum|none|null|-|—)\s*$/i.test(
+                s,
+              )
+
             if (
               val &&
               typeof val === 'string' &&
               val.trim() !== '' &&
-              val.toLowerCase() !== 'null'
+              val.toLowerCase() !== 'null' &&
+              !isNotApplicable(val)
             ) {
               extractedSpecs[k] = val.trim()
               entriesToUpsert.push({
@@ -286,8 +295,22 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       specs: Record<string, string>
     }
 
+    // SIMILAR ≠ COMPATÍVEL.
+    // Similar = mesma função/auxiliar; compatível = acessório que se conecta (outra RPC).
+    // Quem já é acessório compatível deste produto nunca entra em ai_related_ids.
+    const { data: compatRows } = await supabase
+      .from('product_compatibilities')
+      .select('accessory_id')
+      .eq('product_id', productId)
+    const compatAccessoryIds = (compatRows || []).map((r: any) => r.accessory_id).filter(Boolean)
+
     const candidatePool: CandidatePoolItem[] = []
-    const excludedIds = new Set<string>([productId, ...rejectedIds, ...manualIds])
+    const excludedIds = new Set<string>([
+      productId,
+      ...rejectedIds,
+      ...manualIds,
+      ...compatAccessoryIds,
+    ])
 
     for (const rule of activeRules) {
       const targetCatId = rule.is_inverted ? rule.categoria_origem : rule.categoria_alvo
@@ -295,11 +318,17 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       const limitCandidates = Math.max(rule.max_sugestoes * 4, 12)
 
       // Buscar produtos da categoria alvo (pelo category_id ou pelo nome da categoria)
+      // C3: order by explícito (sem ele o "limit" devolvia sempre os primeiros
+      // registros da tabela) e nunca acessório (acessório é território do
+      // vínculo de compatibilidade, não do similar).
       let query = supabase
         .from('products')
         .select('id, name, description, category, category_id')
         .neq('id', productId)
         .eq('is_discontinued', false)
+        .eq('is_accessory', false)
+        .order('name', { ascending: true })
+        .order('id', { ascending: true })
 
       if (targetCatId) {
         query = query.or(`category_id.eq.${targetCatId},category.ilike.%${targetCatName}%`)
@@ -307,8 +336,12 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
         query = query.ilike('category', `%${targetCatName}%`)
       }
 
-      const { data: targetCandidates } = await query.limit(limitCandidates)
-      if (!targetCandidates || targetCandidates.length === 0) continue
+      const { data: targetCandidatesRaw } = await query.limit(limitCandidates)
+      // C3: mesma categoria-função — candidato fora da categoria-alvo da regra não entra
+      const targetCandidates = (targetCandidatesRaw || []).filter(
+        (c: any) => !targetCatId || c.category_id === targetCatId,
+      )
+      if (targetCandidates.length === 0) continue
 
       const filterCfg = rule.filtros_compatibilidade || {}
       const specField = rule.is_inverted ? filterCfg.target_spec || filterCfg.spec : filterCfg.spec
@@ -377,44 +410,50 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       }
     }
 
-    // Se nenhuma regra cadastrada gerou candidatos, fallback determinístico para mesma categoria e categorias adjacentes
-    if (candidatePool.length === 0) {
-      const { data: fallbackCatalog } = await supabase
-        .from('products')
-        .select('id, name, description, category')
-        .neq('id', productId)
-        .eq('is_discontinued', false)
-        .limit(20)
+    // C3: o fallback que pegava 20 produtos quaisquer e usava 10 foi REMOVIDO.
+    // Era ele que fazia 55% dos similares apontarem para outra categoria.
+    // Sem regra aplicável, a lista fica vazia — produto sem similar é
+    // preferível a produto com similar errado.
 
-      if (fallbackCatalog) {
-        fallbackCatalog
-          .filter((p) => !excludedIds.has(p.id))
-          .slice(0, 10)
-          .forEach((p) => {
-            candidatePool.push({
-              id: p.id,
-              name: p.name,
-              category: p.category,
-              description: p.description,
-              rule_id: 'legacy_fallback',
-              rule_type: 'complemento',
-              priority: 99,
-              target_spec_match: false,
-              has_attribute_on_both_sides: false,
-              specs: {},
-            })
-          })
+    // C1/C2: compatibilidade sai da MESMA RPC que a revisão do catálogo usa.
+    // Uma versão só, sem IA, gravando sempre em `sugerido`.
+    const applyCompat = async () => {
+      try {
+        const { data: compatApplied, error: compatErr } = await supabase.rpc(
+          'apply_suggested_compatibilities',
+          { p_product_id: productId },
+        )
+        if (compatErr) {
+          console.error('[compat] falha ao aplicar sugestões:', compatErr.message)
+          return { applied: null, error: compatErr.message }
+        }
+        return { applied: compatApplied, error: null }
+      } catch (e: any) {
+        console.error('[compat] exceção ao aplicar sugestões:', e?.message)
+        return { applied: null, error: e?.message || 'erro ao aplicar compatibilidades' }
       }
     }
 
     if (candidatePool.length === 0) {
-      await supabase
+      const compat = await applyCompat()
+
+      const { error: emptyUpdateError } = await supabase
         .from('products')
         .update({ ai_related_ids: [], ai_related_meta: {} })
         .eq('id', productId)
+      if (emptyUpdateError) {
+        console.error('[related] falha ao limpar similares:', emptyUpdateError.message)
+      }
 
       return new Response(
-        JSON.stringify({ success: true, ai_related_ids: [], ai_related_meta: {} }),
+        JSON.stringify({
+          success: true,
+          ai_related_ids: [],
+          ai_related_meta: {},
+          total_candidates_analyzed: 0,
+          compat_applied: compat.applied,
+          compat_error: compat.error,
+        }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
     }
@@ -564,6 +603,10 @@ ${finalCandidates
       throw new Error('Não foi possível salvar os produtos relacionados no banco de dados.')
     }
 
+    // Compatibilidade também neste caminho: os dois pipelines rodam juntos,
+    // tanto pelo cadastro (individual, lote, importação) quanto na edição.
+    const compat = await applyCompat()
+
     return new Response(
       JSON.stringify({
         success: true,
@@ -572,6 +615,8 @@ ${finalCandidates
         ai_related_meta: aiRelatedMeta,
         extracted_specs: extractedSpecs,
         total_candidates_analyzed: finalCandidates.length,
+        compat_applied: compat.applied,
+        compat_error: compat.error,
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     )

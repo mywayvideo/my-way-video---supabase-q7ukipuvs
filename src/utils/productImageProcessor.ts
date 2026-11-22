@@ -366,6 +366,10 @@ function matchAndInsert(
       if (hasImageNearby(lines, i + 1, 2)) continue
       // Sem título de produto acima, a menção é introdução/rodapé: não é lugar
       // de foto. Com título, ele precisa ser da mesma família do card.
+      // A imagem entra sempre no FIM DA LINHA. Inserir no índice do caractere
+      // partia o nome quando ele aparecia no meio de uma frase: "... com o
+      // carregador Sony BC-U1A para recarga ..." virava "Sony BC" + foto +
+      // "-U1A".
       const tituloAcima = findTitleLineBefore(lines, i)
       if (!tituloAcima.text) {
         debugLog(

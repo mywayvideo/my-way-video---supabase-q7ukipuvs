@@ -313,8 +313,14 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
     ])
 
     for (const rule of activeRules) {
-      const targetCatId = rule.is_inverted ? rule.categoria_origem : rule.categoria_alvo
-      const targetCatName = categoryNameMap.get(targetCatId) || ''
+      // C3 — SIMILAR = MESMA FUNÇÃO. O candidato a similar sai da MESMA categoria
+      // do produto. Antes ele vinha da categoria-alvo da regra (ex.: Cameras →
+      // Lenses), que é por definição outra função: era daí que vinham os 55% de
+      // similares em categoria errada. Compatibilidade com outra categoria quem
+      // resolve é a RPC suggest_compatibilities.
+      if (!mainCategoryId) continue
+      const targetCatId = mainCategoryId
+      const targetCatName = categoryNameMap.get(mainCategoryId) || mainProduct.category || ''
       const limitCandidates = Math.max(rule.max_sugestoes * 4, 12)
 
       // Buscar produtos da categoria alvo (pelo category_id ou pelo nome da categoria)
@@ -343,11 +349,12 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       )
       if (targetCandidates.length === 0) continue
 
-      const filterCfg = rule.filtros_compatibilidade || {}
-      const specField = rule.is_inverted ? filterCfg.target_spec || filterCfg.spec : filterCfg.spec
-      const targetSpecField = rule.is_inverted
-        ? filterCfg.spec
-        : filterCfg.target_spec || filterCfg.spec
+      // Regra de similar não filtra por spec: mesma categoria já é mesma função.
+      // Filtrar por battery_system aqui dentro de "Cameras" compararia câmera
+      // com câmera, o que não diz nada sobre similaridade.
+      const filterCfg: any = {}
+      const specField: string | null = null
+      const targetSpecField: string | null = null
 
       // Se há filtro de compatibilidade, buscar specs dos candidatos no product_cache
       const candIds = targetCandidates.map((c) => c.id).filter((id) => !excludedIds.has(id))
@@ -411,9 +418,36 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
     }
 
     // C3: o fallback que pegava 20 produtos quaisquer e usava 10 foi REMOVIDO.
-    // Era ele que fazia 55% dos similares apontarem para outra categoria.
-    // Sem regra aplicável, a lista fica vazia — produto sem similar é
-    // preferível a produto com similar errado.
+    // No lugar dele, um recorte determinístico da MESMA categoria, com ordem
+    // explícita. Sem categoria, sem candidato — lista vazia é melhor que errada.
+    if (candidatePool.length === 0 && mainCategoryId) {
+      const { data: sameCat } = await supabase
+        .from('products')
+        .select('id, name, description, category, category_id')
+        .neq('id', productId)
+        .eq('category_id', mainCategoryId)
+        .eq('is_discontinued', false)
+        .eq('is_accessory', false)
+        .order('name', { ascending: true })
+        .order('id', { ascending: true })
+        .limit(20)
+
+      for (const cand of sameCat || []) {
+        if (excludedIds.has(cand.id)) continue
+        candidatePool.push({
+          id: cand.id,
+          name: cand.name,
+          category: cand.category,
+          description: cand.description,
+          rule_id: 'mesma_categoria',
+          rule_type: 'similar',
+          priority: 50,
+          target_spec_match: false,
+          has_attribute_on_both_sides: false,
+          specs: {},
+        })
+      }
+    }
 
     // C1/C2: compatibilidade sai da MESMA RPC que a revisão do catálogo usa.
     // Uma versão só, sem IA, gravando sempre em `sugerido`.

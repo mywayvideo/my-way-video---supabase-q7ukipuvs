@@ -178,7 +178,37 @@ export const compatibilityService = {
 
     const { data, error } = await query
     if (error) throw error
-    return rankSkuMatches((data || []) as CatalogSearchItem[], clean)
+
+    let itens = (data || []) as CatalogSearchItem[]
+
+    // Lacuna do ILIKE: quem digita "NP-SA100" não acha o SKU "NPSA100" (o hífen
+    // não existe no banco). Se o termo parece código — tem dígito e não tem
+    // espaço — refaz a busca pela chave normalizada e junta os resultados.
+    // A segunda consulta é só de SKU: nome não é normalizado, então buscar pelo
+    // nome sem hífen devolveria ruído.
+    const chaveSku = normalizeSkuKey(clean)
+    const pareceCodigo = /[0-9]/.test(clean) && !/\s/.test(clean)
+    if (pareceCodigo && chaveSku.length >= 3 && chaveSku !== clean.toUpperCase()) {
+      let q2 = supabase
+        .from('products')
+        .select('id, name, sku, category, price_brl, is_accessory')
+        .ilike('sku', `%${chaveSku}%`)
+        .order('name')
+        .limit(SEARCH_LIMIT)
+      if (opts.accessoriesOnly) q2 = q2.eq('is_accessory', true)
+      else if (!opts.anyKind) q2 = q2.eq('is_accessory', false)
+      if (opts.excludeId) q2 = q2.neq('id', opts.excludeId)
+      const { data: data2 } = await q2
+      const vistos = new Set(itens.map((i) => i.id))
+      for (const item of (data2 || []) as CatalogSearchItem[]) {
+        if (!vistos.has(item.id)) {
+          itens.push(item)
+          vistos.add(item.id)
+        }
+      }
+    }
+
+    return rankSkuMatches(itens, clean)
   },
 
   /**

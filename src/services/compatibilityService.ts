@@ -38,6 +38,18 @@ export interface CatalogSearchItem {
   is_accessory: boolean
 }
 
+/** Linha da fila global de revisão (status 'sugerido'). */
+export interface PendingSuggestion {
+  id: string
+  createdAt: string
+  justificativa: string | null
+  mainName: string
+  mainSku: string | null
+  accName: string
+  accSku: string | null
+  accDescontinuado: boolean
+}
+
 const SEARCH_LIMIT = 20
 
 /** Escapa curingas do ILIKE e vírgulas usadas pelo filtro .or() do PostgREST. */
@@ -46,6 +58,39 @@ function sanitizeTerm(term: string): string {
     .trim()
     .replace(/[%_,()]/g, ' ')
     .trim()
+}
+
+/**
+ * Chave de SKU para comparação: maiúsculas, só A-Z0-9.
+ * "NP-SA100" e "npsa100" caem no mesmo balde — buscar "npsa100" não achava o
+ * produto porque o filtro era ILIKE cru e o SKU tem hífen.
+ */
+function normalizeSkuKey(value: string | null | undefined): string {
+  return String(value ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+}
+
+/**
+ * Prioriza resultados de busca: SKU exato normalizado › SKU por prefixo › nome.
+ *
+ * Medido no catálogo (23/11/2026): 70 SKUs são prefixo de outro. `ILCE6100` casa
+ * com 5 produtos (corpo, kit 16-50, kit 16-50+55-210) e `ILMEFX5` casa com
+ * `ILMEFX5B` — corpo vs kit. Nesses casos NÃO se escolhe sozinho: devolve a
+ * lista (prefixo na frente) para a pessoa clicar. Escolher no escuro ligaria o
+ * acessório ao kit errado, que é erro de dado caro de desfazer.
+ */
+function rankSkuMatches(items: CatalogSearchItem[], term: string): CatalogSearchItem[] {
+  const key = normalizeSkuKey(sanitizeTerm(term))
+  if (!key) return items
+
+  const exatos = items.filter((i) => normalizeSkuKey(i.sku) === key)
+  if (exatos.length >= 1) return exatos
+
+  const prefixo = items.filter((i) => normalizeSkuKey(i.sku).startsWith(key))
+  if (prefixo.length === 1) return prefixo
+
+  return [...prefixo, ...items.filter((i) => !prefixo.includes(i))]
 }
 
 function isMissingTable(error: { code?: string } | null | undefined): boolean {
@@ -133,7 +178,58 @@ export const compatibilityService = {
 
     const { data, error } = await query
     if (error) throw error
-    return (data || []) as CatalogSearchItem[]
+    return rankSkuMatches((data || []) as CatalogSearchItem[], clean)
+  },
+
+  /**
+   * Lista TODAS as sugestões pendentes do catálogo (status 'sugerido'), não só
+   * as do produto aberto. Antes, um vínculo 'sugerido' só existia para quem
+   * abrisse aquele produto específico: as 390 linhas ficaram sem lugar de
+   * revisão (a tela é por produto e não havia fila global).
+   */
+  async fetchPendingSuggestions(limit = 500): Promise<PendingSuggestion[]> {
+    const { data, error } = await (supabase as any)
+      .from(COMPATIBILITY_TABLE)
+      .select(
+        'id, created_at, justificativa_ia, main:products!product_id(id, name, sku), acc:products!accessory_id(id, name, sku, is_discontinued)',
+      )
+      .eq('status', 'sugerido')
+      .order('created_at', { ascending: false })
+      .limit(limit)
+
+    if (error) {
+      if (isMissingTable(error)) return []
+      throw error
+    }
+
+    return ((data || []) as any[]).map((row) => ({
+      id: row.id,
+      createdAt: row.created_at,
+      justificativa: row.justificativa_ia,
+      mainName: row.main?.name ?? '(removido)',
+      mainSku: row.main?.sku ?? null,
+      accName: row.acc?.name ?? '(removido)',
+      accSku: row.acc?.sku ?? null,
+      accDescontinuado: !!row.acc?.is_discontinued,
+    }))
+  },
+
+  /**
+   * Fila de revisão em LOTE: aprova/rejeita vários vínculos de uma vez.
+   * A política `product_compatibilities_staff_decide` só deixa UPDATE em linhas
+   * 'sugerido', então isto nunca sobrescreve decisão já tomada à mão.
+   */
+  async setManyLinksStatus(ids: string[], status: 'aprovado' | 'rejeitado'): Promise<void> {
+    if (ids.length === 0) return
+    const CHUNK = 100
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const { error } = await (supabase as any)
+        .from(COMPATIBILITY_TABLE)
+        .update({ status, updated_at: new Date().toISOString() })
+        .in('id', ids.slice(i, i + CHUNK))
+        .eq('status', 'sugerido')
+      if (error) throw error
+    }
   },
 
   /**

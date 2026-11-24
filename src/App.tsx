@@ -21,6 +21,7 @@ import AdminImportReviewPage from './pages/admin/AdminImportReviewPage'
 import AdminScanSourcePage from './pages/admin/AdminScanSourcePage'
 import AdminRelatedRulesPage from './pages/admin/AdminRelatedRulesPage'
 import AdminRelatedReviewPage from './pages/admin/AdminRelatedReviewPage'
+import AdminCompatibilityReviewPage from './pages/admin/AdminCompatibilityReviewPage'
 import { AdminBhUpdatePage } from './pages/admin/AdminBhUpdatePage'
 import AdminSkuStandardizationPage from './pages/admin/AdminSkuStandardizationPage'
 import { AdminPriceChecksPage } from './pages/admin/AdminPriceChecksPage'
@@ -201,6 +202,14 @@ const App = () => {
                       element={
                         <ProtectedRoute>
                           <AdminRelatedReviewPage />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/admin/compatibility-review"
+                      element={
+                        <ProtectedRoute>
+                          <AdminCompatibilityReviewPage />
                         </ProtectedRoute>
                       }
                     />

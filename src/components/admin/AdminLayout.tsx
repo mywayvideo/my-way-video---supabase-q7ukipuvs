@@ -83,6 +83,12 @@ const navigation: NavItem[] = [
     icon: CheckCircle2,
     roles: CATALOG,
   },
+  {
+    name: 'Revisar Compatibilidade',
+    href: '/admin/compatibility-review',
+    icon: CheckCircle2,
+    roles: STAFF,
+  },
   { name: 'Tabela de Apoio NCM', href: '/admin/ncm-support', icon: BookOpen, roles: STAFF },
   { name: 'Cache de Produtos', href: '/admin/product-cache', icon: Database, roles: ADMIN },
   { name: 'Dicionário AVPRO', href: '/admin/avpro-keywords', icon: Sparkles, roles: ADMIN },

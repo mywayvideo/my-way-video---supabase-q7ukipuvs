@@ -532,6 +532,38 @@ export function useProductForm(props?: UseProductFormProps) {
     }
   }
 
+  // Mostra no cadastro o que a rotina de compatibilidade produziu.
+  // Antes o pipeline rodava em silêncio: o vínculo existia no banco e ninguém
+  // sabia, porque a tela só o exibia ao reabrir o produto.
+  const reportarCompatibilidade = (result: any) => {
+    if (!result || result.skipped) return
+    if (result.compat_error) {
+      toast({
+        title: 'Compatibilidade não foi gerada',
+        description: result.compat_error,
+        variant: 'destructive',
+      })
+      return
+    }
+    const aplicado = result.compat_applied
+    if (!aplicado) return
+    const inseridas = Number(aplicado.inseridas ?? 0)
+    const sugeridas = Number(aplicado.sugeridas ?? 0)
+    if (sugeridas === 0) return
+    if (inseridas > 0) {
+      toast({
+        title: `${inseridas} ${inseridas === 1 ? 'sugestão criada' : 'sugestões criadas'}`,
+        description:
+          'Compatibilidade gravada como "sugerido". Aprove em Compatibilidade › Revisar sugestões para aparecer no site.',
+      })
+    } else {
+      toast({
+        title: 'Nenhum vínculo novo de compatibilidade',
+        description: `${sugeridas} ${sugeridas === 1 ? 'par já existia' : 'pares já existiam'} (aprovado ou sugerido).`,
+      })
+    }
+  }
+
   const onSubmit = async (data: any) => {
     // REGRA 1: Recusar salvamento individual com categoria vazia/inválida
     const rawCatId = (data.category_id || '').trim()
@@ -619,7 +651,9 @@ export function useProductForm(props?: UseProductFormProps) {
         toast({ description: 'Produto e Rebates salvos com sucesso!' })
         if (created?.id) {
           // Disparar geração de relacionados em segundo plano para produto novo
-          relatedProductsService.triggerBackgroundGeneration(created.id)
+          relatedProductsService.triggerBackgroundGeneration(created.id, {
+            onResult: reportarCompatibilidade,
+          })
         }
       } else {
         // Checar se houve alteração em nome, descrição ou categoria para disparar pipeline
@@ -636,7 +670,9 @@ export function useProductForm(props?: UseProductFormProps) {
         // Antes só disparava com nome/descrição/categoria alterados, então corrigir
         // uma spec ou trocar o fabricante não gerava vínculo nenhum.
         if (id) {
-          relatedProductsService.triggerBackgroundGeneration(id)
+          relatedProductsService.triggerBackgroundGeneration(id, {
+            onResult: reportarCompatibilidade,
+          })
         }
         void nameChanged
         void descChanged

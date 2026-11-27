@@ -39,89 +39,89 @@ function findImageInsertionPoint(section: string[]): number {
 }
 
 /**
- * Garante que a imagem do produto fique DENTRO da seção do próprio produto,
- * logo acima do título dele — e não empilhada no fim da resposta.
+ * Fixa a foto do produto na posição ÚNICA e determinística: uma linha de imagem
+ * imediatamente ABAIXO do título do próprio produto, e no máximo uma por título.
  *
- * A resposta da IA já vem assim (imagem, nome, preço). O que estragava era uma
- * varredura antiga que retirava a imagem de cada seção e a jogava depois da
- * última seção, produzindo um bloco de imagens soltas no fim do texto.
+ * Antes a imagem era movida para CIMA do título. Em markdown isso a coloca no
+ * bloco ANTERIOR: a foto do produto seguinte aparecia dentro da ficha do produto
+ * anterior e o produto dono ficava sem foto — era o layout trocado relatado.
  *
- * Regra aplicada por imagem:
+ * Regra por imagem:
  *  1. o título "dono" é o que casa com o texto alternativo da imagem;
  *  2. sem casamento exato, aceita prefixo/contenção (nome abreviado pela IA);
- *  3. sem dono identificado, a imagem NÃO é tocada — nunca inventar destino.
+ *  3. sem dono identificado, a imagem NÃO é tocada — nunca inventar destino;
+ *  4. duas imagens para o mesmo dono: a primeira vale e a outra sai (antes elas
+ *     se empilhavam na seção errada).
  */
 function placeImagesInOwnSection(lines: string[]): string[] {
-  const out = [...lines]
-
-  const indicesOfTitle = (alvo: string): number => {
-    for (let j = 0; j < out.length; j++) {
-      if (isTitleLine(out[j].trim()) && titleText(out[j]) === alvo) return j
-    }
-    return -1
-  }
-
-  const titles = out
+  const titles = lines
     .map((l, j) => (isTitleLine(l.trim()) ? { idx: j, text: titleText(l) } : null))
     .filter((t): t is { idx: number; text: string } => t !== null && t.text.length > 2)
 
-  if (!titles.length) return out
+  if (!titles.length) return lines
 
-  let movidas = 0
+  const findOwner = (alt: string): { idx: number; text: string } | null =>
+    titles.find((x) => x.text === alt) ||
+    titles.find((x) => alt.startsWith(x.text)) ||
+    titles.find((x) => x.text.length > 4 && alt.includes(x.text)) ||
+    titles.find((x) => alt.length > 4 && x.text.includes(alt)) ||
+    null
+
+  // 1ª passada: quem é dono de cada imagem, na ordem do documento
+  const ownerByLine = new Map<number, string>()
+  const firstForOwner = new Map<string, string>() // título -> linha da imagem
   let semDono = 0
+  let duplicadas = 0
 
-  // de trás para frente: remover/inserir não invalida os índices ainda não vistos
-  for (let i = out.length - 1; i >= 0; i--) {
-    const t = out[i].trim()
-    const m = t.match(IMG_LINE_RE)
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].trim().match(IMG_LINE_RE)
     if (!m) continue
     const alt = normalize(m[1] || '')
     if (alt.length < 3) continue
-
-    const dono =
-      titles.find((x) => x.text === alt) ||
-      titles.find((x) => alt.startsWith(x.text)) ||
-      titles.find((x) => x.text.length > 4 && alt.includes(x.text)) ||
-      titles.find((x) => alt.length > 4 && x.text.includes(alt))
-
+    const dono = findOwner(alt)
     if (!dono) {
       semDono++
       continue
     }
-
-    const tIdx = indicesOfTitle(dono.text)
-    if (tIdx < 0) continue
-
-    // já está logo acima do próprio título (só linhas em branco entre os dois)?
-    let k = i + 1
-    while (k < out.length && out[k].trim() === '') k++
-    if (k === tIdx) continue
-    // já está logo abaixo do título, antes de qualquer outro título?
-    let acima = i - 1
-    while (acima >= 0 && out[acima].trim() === '') acima--
-    if (acima >= 0 && isTitleLine(out[acima].trim()) && titleText(out[acima]) === dono.text)
+    if (firstForOwner.has(dono.text)) {
+      ownerByLine.set(i, dono.text)
+      duplicadas++
       continue
-
-    // move para logo acima do título da própria seção
-    out.splice(i, 1)
-    if (i < out.length && out[i].trim() === '') out.splice(i, 1)
-
-    const novoIdx = indicesOfTitle(dono.text)
-    if (novoIdx < 0) continue
-
-    if (novoIdx > 0 && out[novoIdx - 1].trim() === '') {
-      out.splice(novoIdx, 0, m[0])
-    } else {
-      out.splice(novoIdx, 0, m[0], '')
     }
-    movidas++
+    firstForOwner.set(dono.text, lines[i].trim())
+    ownerByLine.set(i, dono.text)
+  }
+
+  if (!ownerByLine.size) {
+    debugLog('placeImagesInOwnSection', `nada a mover semDono=${semDono}`)
+    return lines
+  }
+
+  // 2ª passada: monta o documento com cada foto ABAIXO do seu título
+  const out: string[] = []
+  const colocados = new Set<string>()
+
+  for (let i = 0; i < lines.length; i++) {
+    // a imagem sai da posição antiga; linhas em branco sobrando são colapsadas no fim
+    if (ownerByLine.has(i)) continue
+    out.push(lines[i])
+    const t = lines[i].trim()
+    if (!isTitleLine(t)) continue
+    const key = titleText(lines[i])
+    const imgLine = firstForOwner.get(key)
+    if (!imgLine || colocados.has(key)) continue
+    colocados.add(key)
+    out.push(imgLine, '')
   }
 
   debugLog(
     'placeImagesInOwnSection',
-    `movidas=${movidas} semDonoIdentificado=${semDono} linhas=${out.length}`,
+    `colocadas=${colocados.size} duplicadasRemovidas=${duplicadas} semDono=${semDono} linhas=${out.length}`,
   )
   return out
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .split('\n')
 }
 
 export function sanitizeHeadings(content: string): string {

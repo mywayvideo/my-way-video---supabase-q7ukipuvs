@@ -22,6 +22,26 @@ export interface ProductImageInfo {
   id?: string
 }
 
+const SUFIXOS_COMERCIAIS =
+  /\s+(?:lens|battery|batteries|camera|charger|converter|teleconverter|adapter|memory\s+card)$/i
+
+/**
+ * Nome do catálogo sem o sufixo comercial do fim ("... Lens", "... Camera").
+ * Serve só como termo extra de busca: o texto da IA escreve o modelo curto, e
+ * sem isso o produto com sufixo no cadastro ficava sem foto.
+ */
+export function nameWithoutCommercialSuffix(name: string): string[] {
+  const out: string[] = []
+  let atual = normalizeProductName(name)
+  for (let i = 0; i < 2; i++) {
+    const proximo = atual.replace(SUFIXOS_COMERCIAIS, '').trim()
+    if (proximo === atual || proximo.length < 6) break
+    out.push(proximo)
+    atual = proximo
+  }
+  return out
+}
+
 export function normalizeProductName(name: string): string {
   const normalized = name.replace(/(\s*\([^)]*\))+\s*$/i, '').trim()
   if (normalized !== name) {
@@ -495,6 +515,13 @@ function insertImagesByName(
     }
     for (const codec of extractNameCodecs(displayName)) {
       if (!searchTerms.some((s) => s.toLowerCase() === codec.toLowerCase())) searchTerms.push(codec)
+    }
+    // O catálogo nomeia o item com sufixo comercial ("... GM OSS II Lens") e o
+    // texto escreve só o modelo. Sem a versão sem sufixo o termo não casa e o
+    // produto fica sem foto — era o caso do FE 70-200mm f/2.8 GM OSS II.
+    for (const variedade of nameWithoutCommercialSuffix(displayName)) {
+      if (!searchTerms.some((s) => s.toLowerCase() === variedade.toLowerCase()))
+        searchTerms.push(variedade)
     }
 
     const inserted = matchAndInsert(

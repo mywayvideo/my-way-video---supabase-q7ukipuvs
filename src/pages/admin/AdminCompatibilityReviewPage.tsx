@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
+import { AdminLayout } from '@/components/admin/AdminLayout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -110,136 +111,140 @@ export default function AdminCompatibilityReviewPage() {
   const marcados = Array.from(selecionados)
 
   return (
-    <div className="container mx-auto py-8 space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Revisar sugestões</h1>
-          <p className="text-muted-foreground mt-1">
-            Vínculos de compatibilidade que a rotina automática propôs e ninguém decidiu. Aprovar
-            faz o acessório aparecer no site.
+    <AdminLayout breadcrumb="Revisar Compatibilidade">
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight">Revisar sugestões</h1>
+            <p className="text-muted-foreground mt-1">
+              Vínculos de compatibilidade que a rotina automática propôs e ninguém decidiu. Aprovar
+              faz o acessório aparecer no site.
+            </p>
+          </div>
+          <Button variant="outline" onClick={recarregar} disabled={loading || busy}>
+            {loading ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <RefreshCw className="w-4 h-4 mr-2" />
+            )}
+            Recarregar
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 p-4 border rounded-lg bg-muted/5">
+          <Input
+            placeholder="Filtrar por produto, SKU ou justificativa..."
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+            className="max-w-md"
+          />
+          <span className="text-sm text-muted-foreground">
+            {filtradas.length} pendente{filtradas.length === 1 ? '' : 's'}
+            {selecionados.size > 0 ? ` · ${selecionados.size} marcado(s)` : ''}
+          </span>
+          <div className="ml-auto flex gap-2">
+            <Button
+              variant="outline"
+              disabled={marcados.length === 0 || busy}
+              onClick={() => decidir(marcados, 'rejeitado')}
+            >
+              Rejeitar marcados
+            </Button>
+            <Button
+              disabled={marcados.length === 0 || busy}
+              onClick={() => decidir(marcados, 'aprovado')}
+            >
+              Aprovar marcados
+            </Button>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground py-8">
+            <Loader2 className="w-4 h-4 animate-spin" /> Carregando sugestões...
+          </div>
+        ) : filtradas.length === 0 ? (
+          <p className="text-sm text-muted-foreground py-8">
+            {rows.length === 0
+              ? 'Nenhuma sugestão pendente. Tudo revisado.'
+              : 'Nenhum resultado para este filtro.'}
           </p>
-        </div>
-        <Button variant="outline" onClick={recarregar} disabled={loading || busy}>
-          {loading ? (
-            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-          ) : (
-            <RefreshCw className="w-4 h-4 mr-2" />
-          )}
-          Recarregar
-        </Button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3 p-4 border rounded-lg bg-muted/5">
-        <Input
-          placeholder="Filtrar por produto, SKU ou justificativa..."
-          value={term}
-          onChange={(e) => setTerm(e.target.value)}
-          className="max-w-md"
-        />
-        <span className="text-sm text-muted-foreground">
-          {filtradas.length} pendente{filtradas.length === 1 ? '' : 's'}
-          {selecionados.size > 0 ? ` · ${selecionados.size} marcado(s)` : ''}
-        </span>
-        <div className="ml-auto flex gap-2">
-          <Button
-            variant="outline"
-            disabled={marcados.length === 0 || busy}
-            onClick={() => decidir(marcados, 'rejeitado')}
-          >
-            Rejeitar marcados
-          </Button>
-          <Button
-            disabled={marcados.length === 0 || busy}
-            onClick={() => decidir(marcados, 'aprovado')}
-          >
-            Aprovar marcados
-          </Button>
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground py-8">
-          <Loader2 className="w-4 h-4 animate-spin" /> Carregando sugestões...
-        </div>
-      ) : filtradas.length === 0 ? (
-        <p className="text-sm text-muted-foreground py-8">
-          {rows.length === 0
-            ? 'Nenhuma sugestão pendente. Tudo revisado.'
-            : 'Nenhum resultado para este filtro.'}
-        </p>
-      ) : (
-        <div className="border rounded-lg overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/40">
-              <tr>
-                <th className="p-3 w-10">
-                  <Checkbox checked={todosMarcados} onCheckedChange={alternarTodos} />
-                </th>
-                <th className="p-3 text-left font-semibold">Produto principal</th>
-                <th className="p-3 text-left font-semibold">Acessório</th>
-                <th className="p-3 text-left font-semibold">Justificativa</th>
-                <th className="p-3 text-left font-semibold">Criado em</th>
-                <th className="p-3 text-right font-semibold">Decisão</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtradas.map((r) => (
-                <tr key={r.id} className="border-t">
-                  <td className="p-3">
-                    <Checkbox
-                      checked={selecionados.has(r.id)}
-                      onCheckedChange={() => alternar(r.id)}
-                    />
-                  </td>
-                  <td className="p-3">
-                    <div className="font-medium">{r.mainName}</div>
-                    {r.mainSku && <div className="text-xs text-muted-foreground">{r.mainSku}</div>}
-                  </td>
-                  <td className="p-3">
-                    <div className="font-medium">{r.accName}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {r.accSku || '—'}
-                      {r.accDescontinuado && (
-                        <span className="ml-2 text-amber-600 font-semibold">descontinuado</span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="p-3 text-xs text-muted-foreground max-w-[280px]">
-                    {r.justificativa || '—'}
-                  </td>
-                  <td className="p-3 text-xs text-muted-foreground whitespace-nowrap">
-                    {new Date(r.createdAt).toLocaleDateString('pt-BR')}
-                  </td>
-                  <td className="p-3 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => decidir([r.id], 'aprovado')}
-                      className="text-emerald-600 hover:text-emerald-500 font-semibold text-xs mr-3 disabled:opacity-50"
-                    >
-                      Aprovar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => decidir([r.id], 'rejeitado')}
-                      className="text-muted-foreground hover:text-destructive font-semibold text-xs disabled:opacity-50"
-                    >
-                      Rejeitar
-                    </button>
-                  </td>
+        ) : (
+          <div className="border rounded-lg overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/40">
+                <tr>
+                  <th className="p-3 w-10">
+                    <Checkbox checked={todosMarcados} onCheckedChange={alternarTodos} />
+                  </th>
+                  <th className="p-3 text-left font-semibold">Produto principal</th>
+                  <th className="p-3 text-left font-semibold">Acessório</th>
+                  <th className="p-3 text-left font-semibold">Justificativa</th>
+                  <th className="p-3 text-left font-semibold">Criado em</th>
+                  <th className="p-3 text-right font-semibold">Decisão</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {filtradas.map((r) => (
+                  <tr key={r.id} className="border-t">
+                    <td className="p-3">
+                      <Checkbox
+                        checked={selecionados.has(r.id)}
+                        onCheckedChange={() => alternar(r.id)}
+                      />
+                    </td>
+                    <td className="p-3">
+                      <div className="font-medium">{r.mainName}</div>
+                      {r.mainSku && (
+                        <div className="text-xs text-muted-foreground">{r.mainSku}</div>
+                      )}
+                    </td>
+                    <td className="p-3">
+                      <div className="font-medium">{r.accName}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {r.accSku || '—'}
+                        {r.accDescontinuado && (
+                          <span className="ml-2 text-amber-600 font-semibold">descontinuado</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="p-3 text-xs text-muted-foreground max-w-[280px]">
+                      {r.justificativa || '—'}
+                    </td>
+                    <td className="p-3 text-xs text-muted-foreground whitespace-nowrap">
+                      {new Date(r.createdAt).toLocaleDateString('pt-BR')}
+                    </td>
+                    <td className="p-3 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => decidir([r.id], 'aprovado')}
+                        className="text-emerald-600 hover:text-emerald-500 font-semibold text-xs mr-3 disabled:opacity-50"
+                      >
+                        Aprovar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => decidir([r.id], 'rejeitado')}
+                        className="text-muted-foreground hover:text-destructive font-semibold text-xs disabled:opacity-50"
+                      >
+                        Rejeitar
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-      <p className="text-xs text-muted-foreground">
-        Aprovar ou rejeitar aqui não apaga nada: o vínculo muda de status e pode ser revisto no
-        formulário do produto. Sugestões cuja regra não existe mais continuam na lista — rejeitar é
-        a ação correta para elas.
-      </p>
-    </div>
+        <p className="text-xs text-muted-foreground">
+          Aprovar ou rejeitar aqui não apaga nada: o vínculo muda de status e pode ser revisto no
+          formulário do produto. Sugestões cuja regra não existe mais continuam na lista — rejeitar
+          é a ação correta para elas.
+        </p>
+      </div>
+    </AdminLayout>
   )
 }

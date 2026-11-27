@@ -9,6 +9,7 @@ import { supabase } from '@/lib/supabase/client'
 import { calculateTotalUSDFromValues } from '@/utils/pricing-engine'
 import { sanitizeSku } from '@/utils/sku-sanitizer'
 import { normalizeSkuForBrand, isSonyBrand } from '@/utils/sku-normalize'
+import { sanitizeSourceUrl } from '@/utils/source-url'
 import { validateNcmExists } from '@/services/ncmService'
 import { relatedProductsService } from '@/services/relatedProductsService'
 import { categoryImportStagingService } from '@/services/categoryImportStagingService'
@@ -298,9 +299,21 @@ export function useProductForm(props?: UseProductFormProps) {
     return () => clearTimeout(debounce)
   }, [price_usa, price_usa_rebate, date_rebate, weight, form])
 
-  const handleExtractUrl = async (url: string) => {
-    if (!url || !url.startsWith('http'))
+  const handleExtractUrl = async (rawUrl: string) => {
+    if (!rawUrl || !rawUrl.startsWith('http'))
       return toast({ description: 'URL inválida', variant: 'destructive' })
+    // TRAVA (26/11/2026): URL de aba da B&H (/add-on-savings, /specs, /qa...) faz
+    // o site servir OUTRO bloco da pagina — foi assim que US$ 181.038 entrou numa
+    // camera de US$ 1.298. O extrator recebe sempre a URL canonica do produto.
+    const { url, changed, removed } = sanitizeSourceUrl(rawUrl)
+    if (!url.startsWith('http'))
+      return toast({ description: 'URL inválida', variant: 'destructive' })
+    if (changed) {
+      toast({
+        description: `A URL terminava em "${removed}" — uma aba da página, não o produto. Usei a URL do produto: ${url}`,
+      })
+      form.setValue('website_url', url, { shouldDirty: true })
+    }
     setIsExtracting(true)
     try {
       const data = await productService.extractFromUrl(url)
@@ -581,6 +594,25 @@ export function useProductForm(props?: UseProductFormProps) {
       return
     }
 
+    // TRAVA (26/11/2026): rebate sem data vira desconto PERMANENTE.
+    // `getEffectiveUsdPrice` faz `if (!date_rebate) return rebate` — sem data o
+    // preço de rebate nunca expira. Existem 41 produtos nesse estado no catálogo.
+    // Aqui o cadastro recusa: rebate exige data de término.
+    const rebateValue = Number(data.price_usa_rebate)
+    if (Number.isFinite(rebateValue) && rebateValue > 0 && !data.date_rebate) {
+      form.setError('date_rebate', {
+        type: 'manual',
+        message: 'Rebate exige data de término — sem data ele vira desconto permanente.',
+      })
+      toast({
+        title: 'Rebate sem data',
+        description:
+          'Informe a data de término do rebate. Sem data, o preço de rebate nunca expira e vira desconto permanente.',
+        variant: 'destructive',
+      })
+      return
+    }
+
     setIsSaving(true)
     try {
       // Validação estrita do NCM no submit: só grava se corresponder a código em
@@ -619,7 +651,7 @@ export function useProductForm(props?: UseProductFormProps) {
         price_usa_rebate: data.price_usa_rebate === '' ? null : (data.price_usa_rebate ?? null),
         price_cost_rebate: data.price_cost_rebate === '' ? null : (data.price_cost_rebate ?? null),
         date_rebate: data.date_rebate === '' ? null : (data.date_rebate ?? null),
-        website_url: data.website_url ? String(data.website_url).trim() : null,
+        website_url: data.website_url ? sanitizeSourceUrl(String(data.website_url)).url : null,
       }
 
       // Se SKU mudou ou foi normalizado no formulário, reflete o valor no form

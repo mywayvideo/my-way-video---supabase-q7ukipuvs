@@ -316,7 +316,8 @@ export function useProductForm(props?: UseProductFormProps) {
     }
     setIsExtracting(true)
     try {
-      const data = await productService.extractFromUrl(url)
+      // Leitura manual (botão Extrair): pede raspagem nova, não o snapshot do dia.
+      const data = await productService.extractFromUrl(url, { refresh: true })
       if (data.error) {
         throw new Error(data.error)
       }
@@ -435,7 +436,22 @@ export function useProductForm(props?: UseProductFormProps) {
       if (data.stock) form.setValue('stock', parseInt(data.stock, 10) || 0, { shouldDirty: true })
       form.setValue('is_discontinued', data.is_discontinued === 'true', { shouldDirty: true })
       form.setValue('is_special', data.is_special === 'true', { shouldDirty: true })
-      toast({ description: 'Dados extraídos com sucesso!' })
+
+      // A edge devolve o ESTADO da ficha, não só "ok": ficha curta não é sucesso pleno.
+      // Antes, "sucesso" com 5 linhas deixava passar ficha que não serve para compatibilidade.
+      if ((data as any).extraction_status === 'thin') {
+        toast({
+          title: 'Ficha técnica curta',
+          description: `A B&H devolveu só ${(data as any).pair_count} especificações desta página. Os campos foram preenchidos — confira a ficha antes de salvar.`,
+          variant: 'destructive',
+        })
+      } else {
+        toast({
+          description: `Dados extraídos com sucesso! (${(data as any).pair_count ?? '?'} especificações)${
+            (data as any).from_cache ? ' — ficha do cache do dia' : ''
+          }`,
+        })
+      }
     } catch (err: any) {
       toast({
         description: err.message || 'Não foi possível extrair dados da URL fornecida.',

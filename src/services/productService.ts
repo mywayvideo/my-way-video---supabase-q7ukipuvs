@@ -219,9 +219,12 @@ export const productService = {
     return null
   },
 
-  async extractFromUrl(url: string) {
+  async extractFromUrl(url: string, opts?: { refresh?: boolean }) {
+    // `refresh: true` diz à edge que a leitura é MANUAL (botão Extrair): ela raspa de novo
+    // em vez de servir o snapshot do dia. Sem isto, re-extrair a mesma URL devolveria
+    // sempre a mesma ficha e o admin não teria como pedir uma atualização.
     const { data, error } = await supabase.functions.invoke('extract-product-bhphoto', {
-      body: { url },
+      body: { url, refresh: opts?.refresh === true },
     })
     if (error) {
       // A edge devolve 422 com { error, incomplete, attempts } quando a ficha não veio

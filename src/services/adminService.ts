@@ -55,7 +55,13 @@ export const adminService = {
   },
 
   async fetchAdminMetrics() {
-    const { data: customers } = await supabase.from('customers').select('role')
+    // As três consultas abaixo precisam propagar o erro: antes o erro do
+    // Supabase era descartado, `metrics` ficava nulo e a tela de métricas
+    // devolvia branco puro, sem nem o aviso de "Tentar Novamente".
+    const { data: customers, error: customersError } = await supabase
+      .from('customers')
+      .select('role')
+    if (customersError) throw new Error(customersError.message)
     const totalCustomers = customers?.length || 0
     const customersByRole = { customer: 0, vip: 0, reseller: 0, collaborator: 0, admin: 0 }
 
@@ -68,20 +74,22 @@ export const adminService = {
     const now = new Date()
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
 
-    const { data: orders } = await supabase
+    const { data: orders, error: ordersError } = await supabase
       .from('orders')
       .select('total, discount_amount, created_at')
       .gte('created_at', startOfMonth)
+    if (ordersError) throw new Error(ordersError.message)
 
     const totalOrders = orders?.length || 0
     const totalRevenue = orders?.reduce((acc, o) => acc + (o.total || 0), 0) || 0
     const totalDiscounts = orders?.reduce((acc, o) => acc + (o.discount_amount || 0), 0) || 0
 
     const startOfLastYear = new Date(now.getFullYear() - 1, now.getMonth(), 1).toISOString()
-    const { data: allOrders } = await supabase
+    const { data: allOrders, error: allOrdersError } = await supabase
       .from('orders')
       .select('total, created_at')
       .gte('created_at', startOfLastYear)
+    if (allOrdersError) throw new Error(allOrdersError.message)
 
     const salesByMonthMap: Record<string, number> = {}
     for (let i = 11; i >= 0; i--) {

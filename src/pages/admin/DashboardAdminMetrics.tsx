@@ -122,8 +122,10 @@ export function DashboardAdminMetrics({ metrics, loadingMetrics, error, fetchMet
 
   useEffect(() => {
     fetchActiveSessions()
-    const interval = setInterval(fetchActiveSessions, 5000)
 
+    // Sem intervalo fixo: o canal Realtime abaixo já avisa a cada mudança em
+    // user_sessions. O polling de 5s fazia 17 mil consultas por dia por aba
+    // aberta, sem nenhum ganho sobre o Realtime.
     const channel = supabase
       .channel('realtime_sessions')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'user_sessions' }, () => {
@@ -140,7 +142,6 @@ export function DashboardAdminMetrics({ metrics, loadingMetrics, error, fetchMet
       })
 
     return () => {
-      clearInterval(interval)
       supabase.removeChannel(channel)
     }
   }, [toast])
@@ -238,6 +239,8 @@ export function DashboardAdminMetrics({ metrics, loadingMetrics, error, fetchMet
       </div>
     )
 
+  // Sem métricas e sem erro: nada a mostrar (não é falha).
+  // Com erro, o bloco acima já devolveu o aviso com "Tentar Novamente".
   if (!metrics) return null
 
   const currentMonthName = new Date().toLocaleString('pt-BR', { month: 'long' })

@@ -271,6 +271,13 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       activeRules = Array.from(ruleMap.values()).sort(
         (a: any, b: any) => (a.prioridade || 10) - (b.prioridade || 10),
       )
+
+      // EQUIVALENTE NÃO É SIMILAR (05/12/2026). Equivalente é decidido no banco por
+      // public.suggest_equivalentes(), com atributo conferido NOS DOIS LADOS e motivo
+      // derivado do match. Deixar a regra equivalente aqui faria o candidato entrar no
+      // prompt como "similar" e a IA voltaria a escrever motivo livre — que é exatamente
+      // o defeito do regra_relacionados_v2 (RF 600mm -> Sony 400mm, LARK M2 -> shotgun).
+      activeRules = activeRules.filter((r: any) => r.tipo_relacao !== 'equivalente')
     }
 
     // Carregar nomes de todas as categorias para permitir busca por category string também
@@ -468,6 +475,45 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       }
     }
 
+    /**
+     * EQUIVALENTE — decidido no banco (public.apply_equivalentes).
+     * Aqui só disparamos e lemos o resultado: a decisão de quem é equivalente de quem
+     * não passa por IA, e o motivo gravado vem do match, não de texto gerado.
+     */
+    const applyEquivalentes = async () => {
+      try {
+        const { data, error } = await supabase.rpc('apply_equivalentes', {
+          p_product_id: productId,
+        })
+        if (error) {
+          console.error('[equiv] falha ao aplicar equivalentes:', error.message)
+          return { applied: null, error: error.message, ids: [], meta: {} }
+        }
+
+        // relê o que ficou gravado (equivalente + complementares preservados)
+        const { data: row } = await supabase
+          .from('products')
+          .select('ai_related_ids, ai_related_meta')
+          .eq('id', productId)
+          .maybeSingle()
+
+        return {
+          applied: data,
+          error: null,
+          ids: (row?.ai_related_ids as string[]) || [],
+          meta: (row?.ai_related_meta as Record<string, any>) || {},
+        }
+      } catch (e: any) {
+        console.error('[equiv] exceção ao aplicar equivalentes:', e?.message)
+        return {
+          applied: null,
+          error: e?.message || 'erro ao aplicar equivalentes',
+          ids: [],
+          meta: {},
+        }
+      }
+    }
+
     if (candidatePool.length === 0) {
       const compat = await applyCompat()
 
@@ -479,14 +525,19 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
         console.error('[related] falha ao limpar similares:', emptyUpdateError.message)
       }
 
+      // equivalente entra DEPOIS da limpeza, senão o UPDATE acima apagaria o resultado
+      const equiv = await applyEquivalentes()
+
       return new Response(
         JSON.stringify({
           success: true,
-          ai_related_ids: [],
-          ai_related_meta: {},
+          ai_related_ids: equiv.ids,
+          ai_related_meta: equiv.meta,
           total_candidates_analyzed: 0,
           compat_applied: compat.applied,
           compat_error: compat.error,
+          equivalentes_applied: equiv.applied,
+          equivalentes_error: equiv.error,
         }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
@@ -623,7 +674,8 @@ ${finalCandidates
       }
     }
 
-    // 5. Persistir em products: ai_related_ids + ai_related_meta
+    // 5. Persistir em products: ai_related_ids + ai_related_meta (similares da IA)
+    //    O equivalente entra logo depois: ele é decidido no banco, não pela IA.
     const { error: updateError } = await supabase
       .from('products')
       .update({
@@ -640,17 +692,20 @@ ${finalCandidates
     // Compatibilidade também neste caminho: os dois pipelines rodam juntos,
     // tanto pelo cadastro (individual, lote, importação) quanto na edição.
     const compat = await applyCompat()
+    const equiv = await applyEquivalentes()
 
     return new Response(
       JSON.stringify({
         success: true,
         productId,
-        ai_related_ids: finalAiRelatedIds,
-        ai_related_meta: aiRelatedMeta,
+        ai_related_ids: equiv.ids,
+        ai_related_meta: equiv.meta,
         extracted_specs: extractedSpecs,
         total_candidates_analyzed: finalCandidates.length,
         compat_applied: compat.applied,
         compat_error: compat.error,
+        equivalentes_applied: equiv.applied,
+        equivalentes_error: equiv.error,
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     )

@@ -1,6 +1,12 @@
 import { supabase } from '@/lib/supabase/client'
 
-export type RelationType = 'essencial' | 'complemento' | 'licenca' | 'suporte'
+export type RelationType = 'essencial' | 'complemento' | 'licenca' | 'suporte' | 'equivalente'
+
+/**
+ * 'equivalente' não é similar: é decidido no banco por public.suggest_equivalentes()
+ * (atributo conferido nos dois lados, motivo derivado do match). O formulário do admin
+ * só monta os campos do critério; quem casa os produtos é o motor.
+ */
 
 export interface CompatibilityFilter {
   spec?: string

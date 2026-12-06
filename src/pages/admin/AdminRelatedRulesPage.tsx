@@ -163,7 +163,29 @@ export default function AdminRelatedRulesPage() {
     try {
       setSaving(true)
       const filtros: any = {}
-      if (specKey.trim()) {
+      if (tipoRelacao === 'equivalente') {
+        // EQUIVALENTE é decidido no banco (public.suggest_equivalentes), não pela IA.
+        // O critério mora em filtros_compatibilidade; sem ele a regra não casa nada.
+        const catOrigem = categories.find((c) => c.id === origemId)?.name || ''
+        const funcao = /lens|lente/i.test(catOrigem) ? 'lente' : 'camera'
+        filtros.modo = 'equivalente'
+        filtros.funcao = funcao
+        filtros.exigir =
+          funcao === 'lente'
+            ? ['focal_min', 'focal_max', 'aperture']
+            : ['sensor_format', 'lens_mount']
+        filtros.tolerancia =
+          funcao === 'lente'
+            ? {
+                abertura_stops_max: 1.0,
+                preco_razao_min: 0.6,
+                preco_razao_max: 1.6,
+                focal_overlap_min: 0.7,
+                focal_primos_delta: 0.2,
+              }
+            : { abertura_stops_max: 1.0, preco_razao_min: 0.6, preco_razao_max: 1.6 }
+        filtros.cruzar_marca = true
+      } else if (specKey.trim()) {
         filtros.spec = specKey.trim()
         filtros.match = specMatch
         if (targetSpecKey.trim()) {
@@ -258,6 +280,12 @@ export default function AdminRelatedRulesPage() {
         return (
           <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30">
             Suporte
+          </Badge>
+        )
+      case 'equivalente':
+        return (
+          <Badge className="bg-purple-500/20 text-purple-300 border-purple-500/30">
+            Equivalente
           </Badge>
         )
       default:
@@ -478,6 +506,7 @@ export default function AdminRelatedRulesPage() {
                     <SelectItem value="complemento">Complemento</SelectItem>
                     <SelectItem value="licenca">Licença</SelectItem>
                     <SelectItem value="suporte">Suporte</SelectItem>
+                    <SelectItem value="equivalente">Equivalente (mesma função)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

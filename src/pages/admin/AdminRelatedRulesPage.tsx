@@ -151,7 +151,9 @@ export default function AdminRelatedRulesPage() {
       return
     }
 
-    if (origemId === alvoId) {
+    // Regra de equivalente é da MESMA categoria (Cameras -> Cameras), então origem = alvo é
+    // válido nesse tipo; nos demais continua fazendo sentido exigir categorias diferentes.
+    if (origemId === alvoId && tipoRelacao !== 'equivalente') {
       toast({
         title: 'Categorias idênticas',
         description: 'Origem e destino devem ser diferentes.',

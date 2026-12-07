@@ -224,10 +224,18 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
 
           if (entriesToUpsert.length > 0) {
             for (const entry of entriesToUpsert) {
-              await supabase
+              // C4d (06/12/2026): a chamada do supabase-js devolve um builder que só
+              // vira requisição com await/then — ele NÃO tem .catch(). O
+              // `.upsert(...).catch(...)` lançava "is not a function" em toda execução
+              // e, como estava dentro do try do extrator, abortava a CAMADA 1 inteira:
+              // nenhuma spec era gravada em product_cache e o próprio catch engolia,
+              // deixando só uma linha de log. Medido em produção a cada chamada.
+              const { error: cacheErr } = await supabase
                 .from('product_cache')
                 .upsert(entry, { onConflict: 'product_id,spec_key' } as any)
-                .catch((e: any) => console.warn('Erro ao salvar em product_cache:', e.message))
+              if (cacheErr) {
+                console.warn('Erro ao salvar em product_cache:', cacheErr.message)
+              }
             }
           }
         }
@@ -300,6 +308,8 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       target_spec_match: boolean
       has_attribute_on_both_sides: boolean
       specs: Record<string, string>
+      /** Categoria de destino da regra que originou o candidato (C4). */
+      rule_target_category?: string | null
     }
 
     // SIMILAR ≠ COMPATÍVEL.
@@ -319,15 +329,60 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       ...compatAccessoryIds,
     ])
 
+    /** Categoria de destino efetiva de uma regra, considerando a direção invertida. */
+    const destinoDaRegra = (rule: any): string | null =>
+      (rule.is_inverted ? rule.categoria_origem : rule.categoria_alvo) || null
+
+    // Categoria cujo relacionamento interno já é decidido por EQUIVALENTE.
+    // Ali o fallback de mesma categoria não pode rodar, senão uma bateria sem
+    // complemento provado recebe outra bateria de montagem diferente como
+    // "similar" (NP-FZ100 junto de V-Mount) — o oposto da regra do Patrick.
+    const categoriaTemEquivalente =
+      activeRules.some((r: any) => r.tipo_relacao === 'equivalente') ||
+      (mainCategoryId
+        ? (
+            await supabase
+              .from('related_product_rules' as any)
+              .select('id')
+              .eq('ativa', true)
+              .eq('tipo_relacao', 'equivalente')
+              .eq('categoria_origem', mainCategoryId)
+              .limit(1)
+          ).data?.length
+          ? true
+          : false
+        : false)
+
     for (const rule of activeRules) {
-      // C3 — SIMILAR = MESMA FUNÇÃO. O candidato a similar sai da MESMA categoria
-      // do produto. Antes ele vinha da categoria-alvo da regra (ex.: Cameras →
-      // Lenses), que é por definição outra função: era daí que vinham os 55% de
-      // similares em categoria errada. Compatibilidade com outra categoria quem
-      // resolve é a RPC suggest_compatibilities.
       if (!mainCategoryId) continue
-      const targetCatId = mainCategoryId
-      const targetCatName = categoryNameMap.get(mainCategoryId) || mainProduct.category || ''
+
+      // C3 (original) — SIMILAR = MESMA FUNÇÃO: o candidato a similar saía da MESMA
+      // categoria do produto, porque a categoria-alvo da regra (ex.: Cameras →
+      // Lenses) é por definição outra função. Isso continua valendo para 'similar'.
+      //
+      // C4 (06/12/2026) — COMPLEMENTAR NÃO É SIMILAR: o complemento é justamente o
+      // produto de OUTRA categoria que se usa junto (Tripods & Rigs → Cameras). Com
+      // mainCategoryId fixo, o complemento nunca saía da categoria de origem: o
+      // tripé trazia tripé (67 produtos sem relacionamento). O destino do candidato
+      // passa a ser a categoria da regra, respeitando a inversão da bidirecional.
+      // 'equivalente' fica FORA daqui: é decidido por apply_equivalentes() no banco,
+      // e as regras equivalentes nem chegam a este laço (ver filtro acima).
+      // C4b (06/12/2026): a tabela NÃO tem tipo 'similar'. Todo tipo existente
+      // (complemento, essencial, licenca, suporte) relaciona categorias DIFERENTES —
+      // Cameras→Lenses, Memory Cards→Card Readers. Fixar mainCategoryId em qualquer
+      // um deles produz pares sem sentido: a Canon C80 recebia uma Blackmagic como
+      // "essencial" e a IA, vendo contradição, devolvia lista vazia. O destino é
+      // sempre a categoria da regra; só o fallback de mesma categoria usa mainCategoryId.
+      const destinoRule = destinoDaRegra(rule)
+      const destinoCatId = destinoRule || mainCategoryId
+      const targetCatId = destinoCatId
+      // C4: o fallback por NOME tem de ser o nome da categoria de DESTINO. Se caísse
+      // no nome do produto principal, a busca por `category.ilike.%Tripods%` rodaria
+      // para uma regra cujo destino é Cameras — e o filtro final (por category_id)
+      // descartaria tudo em silêncio.
+      const targetCatName =
+        categoryNameMap.get(destinoCatId) ||
+        (destinoCatId === mainCategoryId ? mainProduct.category || '' : '')
       const limitCandidates = Math.max(rule.max_sugestoes * 4, 12)
 
       // Buscar produtos da categoria alvo (pelo category_id ou pelo nome da categoria)
@@ -344,29 +399,59 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
         .order('id', { ascending: true })
 
       if (targetCatId) {
-        query = query.or(`category_id.eq.${targetCatId},category.ilike.%${targetCatName}%`)
-      } else {
+        // C4: sem o casamento literal o filtro por category_id descarta o candidato
+        // em silêncio e a regra parece "respeitada" sem produzir nada.
+        if (targetCatName && targetCatName.trim() !== '') {
+          query = query.or(`category_id.eq.${targetCatId},category.ilike.%${targetCatName}%`)
+        } else {
+          query = query.eq('category_id', targetCatId)
+        }
+      } else if (targetCatName) {
         query = query.ilike('category', `%${targetCatName}%`)
+      } else {
+        continue
       }
 
       const { data: targetCandidatesRaw } = await query.limit(limitCandidates)
-      // C3: mesma categoria-função — candidato fora da categoria-alvo da regra não entra
+      // C3/C4: o candidato tem de estar na categoria de DESTINO da regra. Para
+      // 'similar' o destino é a própria categoria do produto; para 'complemento' é
+      // a categoria da regra (já invertida quando bidirecional).
       const targetCandidates = (targetCandidatesRaw || []).filter(
         (c: any) => !targetCatId || c.category_id === targetCatId,
       )
       if (targetCandidates.length === 0) continue
 
-      // Regra de similar não filtra por spec: mesma categoria já é mesma função.
-      // Filtrar por battery_system aqui dentro de "Cameras" compararia câmera
-      // com câmera, o que não diz nada sobre similaridade.
-      const filterCfg: any = {}
-      const specField: string | null = null
-      const targetSpecField: string | null = null
+      // ------------------------------------------------------------
+      // FILTRO DECLARADO NA REGRA (C5, 07/12/2026)
+      // Antes: `const filterCfg = {}` e `specField = null`. O filtro que a regra
+      // declara em related_product_rules.filtros_compatibilidade era descartado,
+      // então a regra {spec:'battery_system', match:'equal'} aceitava QUALQUER item
+      // da categoria de destino — a NP-FZ100 recebia softbox E-Image e viewfinder
+      // URSA, dois produtos que não aceitam essa bateria.
+      // A decisão agora é do banco (compat_filter_verdicts), que sabe comparar
+      // montagem de bateria (battery_mount_key) e slot de mídia (media_compatible);
+      // aqui só se aplica o veredito. Igualdade de texto crua não serve: a ficha
+      // grava "Canon BP-820" e "BP-820", "V-Mount (placa V-Lock)" e "V-Mount".
+      // ------------------------------------------------------------
+      const filterCfg: any = rule.filtros_compatibilidade || {}
+      const specField: string | null =
+        typeof filterCfg?.spec === 'string' && filterCfg.spec.trim() !== '' ? filterCfg.spec : null
+      const targetSpecField: string | null =
+        typeof filterCfg?.target_spec === 'string' && filterCfg.target_spec.trim() !== ''
+          ? filterCfg.target_spec
+          : specField
+      // quando_falta: 'excluir' = regra que exige PROVA. Sem o atributo nos dois
+      // lados, ou com atributo que não casa, o candidato não entra. É o caso de
+      // bateria -> equipamento: não provar que aceita a bateria é motivo para não
+      // relacionar. Padrão 'incluir' = comportamento anterior (entra marcado e a
+      // IA decide), usado pelas regras que ainda não têm o atributo no catálogo.
+      const strict: boolean = filterCfg?.quando_falta === 'excluir'
 
       // Se há filtro de compatibilidade, buscar specs dos candidatos no product_cache
       const candIds = targetCandidates.map((c) => c.id).filter((id) => !excludedIds.has(id))
       let candSpecsMap: Record<string, Record<string, string>> = {}
-      if (candIds.length > 0 && specField) {
+      let verdictsMap: Record<string, { veredito: string; detalhe: string }> = {}
+      if (candIds.length > 0) {
         const { data: cSpecs } = await supabase
           .from('product_cache')
           .select('product_id, spec_key, spec_value')
@@ -377,36 +462,56 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
             if (cs.spec_key) candSpecsMap[cs.product_id][cs.spec_key] = cs.spec_value
           }
         }
-      }
 
-      const mainSpecValue = specField ? extractedSpecs[specField] : null
+        if (specField) {
+          const { data: vRows, error: vErr } = await supabase.rpc('compat_filter_verdicts', {
+            p_main: productId,
+            p_cands: candIds,
+            p_filter: filterCfg,
+          })
+          if (vErr) {
+            // Sem veredito não se inventa match: cai no ramo 'sem_atributo' e
+            // respeita quando_falta. Nunca aceitar tudo em silêncio.
+            console.error('[filtro] falha ao avaliar filtro da regra:', vErr.message)
+          } else {
+            for (const v of (vRows || []) as any[]) {
+              verdictsMap[v.cand] = { veredito: v.veredito, detalhe: v.detalhe }
+            }
+          }
+        }
+      }
 
       for (const cand of targetCandidates) {
         if (excludedIds.has(cand.id)) continue
 
         const candSpecs = candSpecsMap[cand.id] || {}
-        const candSpecValue = targetSpecField ? candSpecs[targetSpecField] : null
 
         let match = false
         let hasBoth = false
 
-        if (specField && mainSpecValue && candSpecValue) {
-          hasBoth = true
-          const normMain = mainSpecValue.toLowerCase().trim()
-          const normCand = candSpecValue.toLowerCase().trim()
-          if (filterCfg.match === 'contains') {
-            match = normMain.includes(normCand) || normCand.includes(normMain)
-          } else {
-            match = normMain === normCand
-          }
-        } else if (!specField) {
+        if (!specField) {
           // Regra sem filtro de spec (ex.: Tripés para Câmeras)
           match = true
           hasBoth = false
         } else {
-          // Um dos lados não tem a spec cadastrada
-          match = false
-          hasBoth = false
+          const verdict = verdictsMap[cand.id]?.veredito
+          if (verdict === 'match') {
+            // atributo presente dos dois lados e casou
+            match = true
+            hasBoth = true
+          } else if (verdict === 'no_match') {
+            // atributo presente dos dois lados e NÃO casou. Em regra que exige
+            // prova isso é incompatibilidade: sai da lista. Nas outras, entra
+            // rebaixado (a IA vê MatchSpec: NÃO) — comportamento anterior.
+            if (strict) continue
+            match = false
+            hasBoth = true
+          } else {
+            // sem_atributo (ou falha ao avaliar): depende da política da regra
+            if (strict) continue
+            match = true
+            hasBoth = false
+          }
         }
 
         candidatePool.push({
@@ -420,14 +525,28 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
           target_spec_match: match,
           has_attribute_on_both_sides: hasBoth,
           specs: candSpecs,
+          rule_target_category: destinoCatId,
         })
       }
     }
 
-    // C3: o fallback que pegava 20 produtos quaisquer e usava 10 foi REMOVIDO.
-    // No lugar dele, um recorte determinístico da MESMA categoria, com ordem
-    // explícita. Sem categoria, sem candidato — lista vazia é melhor que errada.
-    if (candidatePool.length === 0 && mainCategoryId) {
+    // C4 (06/12/2026) — FALLBACK SÓ PARA O SLOT "similar", NUNCA PARA O COMPLEMENTO.
+    // Contexto: sem candidato nenhum, o pipeline limpava ai_related_ids e o produto
+    // ficava sem relacionamento. O fallback preenche esse vazio com produtos da MESMA
+    // categoria, rotulados rule_type 'similar' e rule_id 'mesma_categoria'.
+    //
+    // Por que ele não mascara a correção do complemento: a categoria do complemento
+    // corrigida só sai vazia quando a categoria de destino não tem produto elegível
+    // (ex.: só acessórios). Nesses casos não existe "use junto" verdadeiro a oferecer,
+    // e o fallback NÃO inventa um: ele devolve mesma categoria, com regra explícita
+    // 'mesma_categoria' e tipo 'similar' na meta — nunca 'complementar'. Se a categoria
+    // de destino tiver QUALQUER produto não-descontinuado, o pool do complemento não
+    // fica vazio e o fallback nem roda.
+    //
+    // Critério: só entra quando (a) o pool inteiro ficou vazio E (b) o produto tem
+    // categoria E (c) a categoria dele tem ao menos um outro produto elegível — é a
+    // única saída honesta para "não há com o que relacionar por regra".
+    if (candidatePool.length === 0 && mainCategoryId && !categoriaTemEquivalente) {
       const { data: sameCat } = await supabase
         .from('products')
         .select('id, name, description, category, category_id')
@@ -553,6 +672,19 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       return a.priority - b.priority
     })
 
+    // C4 — com o complemento saindo da categoria correta, uma única categoria de
+    // destino pode encher o pool (Cameras tem 301 produtos) e empurrar as outras
+    // regras para fora do corte de 20: o tripé voltaria só com câmeras e sem áudio.
+    // Distribui o corte por categoria de destino, mantendo a ordem de prioridade.
+    const destinosComRegra = Array.from(
+      new Set(
+        activeRules.map((r: any) => destinoDaRegra(r) || mainCategoryId).filter((c: any) => !!c),
+      ),
+    )
+    const cotaPorDestino = Math.max(1, Math.ceil(20 / Math.max(1, destinosComRegra.length)))
+    const vistosPorDestino = new Map<string, number>()
+    const selecionados: CandidatePoolItem[] = []
+
     // Desduplicar por ID mantendo a melhor regra
     const uniquePoolMap = new Map<string, CandidatePoolItem>()
     for (const item of sortedPool) {
@@ -560,13 +692,36 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
         uniquePoolMap.set(item.id, item)
       }
     }
-    const finalCandidates = Array.from(uniquePoolMap.values()).slice(0, 20)
+
+    for (const item of Array.from(uniquePoolMap.values())) {
+      if (selecionados.length >= 20) break
+      const chave = item.rule_target_category || 'sem_categoria'
+      const usados = vistosPorDestino.get(chave) || 0
+      if (usados >= cotaPorDestino) continue
+      vistosPorDestino.set(chave, usados + 1)
+      selecionados.push(item)
+    }
+    // Completa as vagas que sobraram (destinos com menos produtos que a cota)
+    if (selecionados.length < 20) {
+      const jaSelecionados = new Set(selecionados.map((i) => i.id))
+      for (const item of Array.from(uniquePoolMap.values())) {
+        if (selecionados.length >= 20) break
+        if (jaSelecionados.has(item.id)) continue
+        selecionados.push(item)
+      }
+    }
+    const finalCandidates = selecionados.slice(0, 20)
 
     // ============================================================
     // CAMADA 3 — IA ranqueia e gera justificativa curta por item
     // ============================================================
     const rankSystemPrompt = `Você é um engenheiro sênior de soluções audiovisuais profissionais.
 Sua missão é AVALIAR e RANQUEAR os candidatos pré-selecionados para o Produto Principal.
+Os candidatos vêm das regras de relacionamento da categoria do produto, não de uma
+comparação de substitutos: "essencial" e "complemento" aqui significam ACESSÓRIO OU
+EQUIPAMENTO QUE SE USA JUNTO (lente, tripé, bateria, mídia, monitor, transmissor), e
+não concorrente. Só descarte um candidato quando ele for fisicamente incompatível com o
+produto principal — nunca por ser de outra categoria ou de outro fabricante.
 
 REGRAS ESTRITAS:
 1. Você DEVE escolher SOMENTE itens da lista "CANDIDATOS PRÉ-SELECIONADOS". É PROIBIDO inventar IDs ou sugerir produtos fora da lista. Itens de fora serão sumariamente descartados.
@@ -578,6 +733,7 @@ REGRAS ESTRITAS:
      * "baixa": quando há dúvida sobre compatibilidade física/versão de firmware ou faltam dados técnicos.
    - "reason": justificativa técnica curta em português (ex.: "Bateria NP-FZ100 com sistema compatível", "Lente mount Sony E com cobertura Full Frame", "Cartão SDXC UHS-II para gravação 4K").
 3. Ordene o array "ranked_suggestions" do mais essencial/relevante para o menos essencial.
+5. Devolver "ranked_suggestions" VAZIO é resposta inválida quando a lista de candidatos não está vazia: escolha os que fizerem sentido e marque "baixa" nos duvidosos.
 4. Responda APENAS com um objeto JSON:
 {
   "ranked_suggestions": [
@@ -596,7 +752,7 @@ CANDIDATOS PRÉ-SELECIONADOS:
 ${finalCandidates
   .map(
     (c) =>
-      `- ID: ${c.id} | Nome: ${c.name} | Cat: ${c.category || 'N/A'} | Tipo: ${c.rule_type} | MatchSpec: ${c.target_spec_match ? 'SIM' : 'NÃO'}`,
+      `- ID: ${c.id} | Nome: ${c.name} | Cat: ${c.category || 'N/A'} | Tipo: ${c.rule_type}${c.has_attribute_on_both_sides ? ` | MatchSpec: ${c.target_spec_match ? 'SIM' : 'NÃO'}` : ''}`,
   )
   .join('\n')}`
 
@@ -642,9 +798,19 @@ ${finalCandidates
     const finalAiRelatedIds: string[] = []
     const aiRelatedMeta: Record<
       string,
-      { confidence: 'alta' | 'media' | 'baixa'; reason: string; rule_id: string | null }
+      {
+        tipo: string
+        confidence: 'alta' | 'media' | 'baixa'
+        reason: string
+        rule_id: string | null
+      }
     > = {}
 
+    // C4 — O SITE PRECISA SEPARAR "USE JUNTO" DE "PODE SUBSTITUIR".
+    // apply_equivalentes() já grava tipo='equivalente'. Aqui o vínculo complementar
+    // passa a gravar tipo='complementar' (mesmo vocabulário do legado, que é o que o
+    // front lê). 'similar' é o fallback de mesma categoria, que não é nem um nem outro.
+    // O equivalente NUNCA é gravado por este caminho — ele é sobrescrito no banco.
     for (const item of rankedSuggestions) {
       if (!item.id || !validCandidateMap.has(item.id)) {
         // Ignora qualquer item fora do conjunto
@@ -667,10 +833,64 @@ ${finalCandidates
       }
 
       finalAiRelatedIds.push(item.id)
+      const tipoVinculo =
+        poolItem.rule_id === 'mesma_categoria'
+          ? 'similar'
+          : poolItem.rule_type === 'complemento' || poolItem.rule_type === 'similar'
+            ? 'complementar'
+            : poolItem.rule_type
       aiRelatedMeta[item.id] = {
+        tipo: tipoVinculo,
         confidence,
         reason: item.reason || 'Produto complementar selecionado por inteligência artificial.',
         rule_id: poolItem.rule_id || null,
+      }
+    }
+
+    // C4c (06/12/2026) — A IA NÃO É A DECISÃO, É O RANQUEAMENTO.
+    // Medido: no MESMO produto (tripé LS-PRO80C) a gpt-4o-mini devolveu
+    // ranked_suggestions: [] em 2 de 3 chamadas e 5 itens na terceira, com o mesmo
+    // pool de 20 candidatos. Lista vazia apagava o relacionamento que a REGRA já
+    // tinha decidido — o produto ficava sem "use junto" por instabilidade do modelo.
+    // Quando a IA devolve vazio, o pool determinístico (já filtrado por categoria de
+    // destino e ordenado por prioridade da regra) preenche até max_sugestoes por
+    // destino, com confidence 'media' e motivo derivado do par de categorias.
+    if (finalAiRelatedIds.length === 0 && finalCandidates.length > 0) {
+      const motivoPorTipo = (tipo: string, destinoNome: string): string => {
+        if (tipo === 'complemento')
+          return `Complementar: pertence a ${destinoNome}, categoria que se usa junto.`
+        if (tipo === 'essencial')
+          return `Essencial: item de ${destinoNome} necessário para operar o equipamento.`
+        if (tipo === 'licenca') return `Licença de ${destinoNome} aplicável a este equipamento.`
+        if (tipo === 'suporte') return `Suporte: item de ${destinoNome} para leitura/uso da mídia.`
+        return `Relacionado: item de ${destinoNome}.`
+      }
+      const TETO_FALLBACK = 6
+      const usadosPorDestino = new Map<string, number>()
+      for (const poolItem of finalCandidates) {
+        if (finalAiRelatedIds.length >= TETO_FALLBACK) break
+        if (finalAiRelatedIds.includes(poolItem.id)) continue
+        const chave = poolItem.rule_target_category || 'sem_categoria'
+        // max_sugestoes da regra é o limite natural por destino; 2 é o padrão da tabela.
+        const limite = Math.max(1, poolItem.priority === 50 ? 1 : 2)
+        const usados = usadosPorDestino.get(chave) || 0
+        if (usados >= limite) continue
+        usadosPorDestino.set(chave, usados + 1)
+        finalAiRelatedIds.push(poolItem.id)
+        aiRelatedMeta[poolItem.id] = {
+          tipo:
+            poolItem.rule_id === 'mesma_categoria'
+              ? 'similar'
+              : poolItem.rule_type === 'complemento' || poolItem.rule_type === 'similar'
+                ? 'complementar'
+                : poolItem.rule_type,
+          confidence: 'media',
+          reason: motivoPorTipo(
+            poolItem.rule_type,
+            categoryNameMap.get(poolItem.rule_target_category || '') || 'categoria relacionada',
+          ),
+          rule_id: poolItem.rule_id || null,
+        }
       }
     }
 

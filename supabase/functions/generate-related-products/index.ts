@@ -383,7 +383,16 @@ Info Técnica: ${mainProduct.technical_info || 'N/A'}`
       const targetCatName =
         categoryNameMap.get(destinoCatId) ||
         (destinoCatId === mainCategoryId ? mainProduct.category || '' : '')
-      const limitCandidates = Math.max(rule.max_sugestoes * 4, 12)
+      // C5b (07/12/2026) — O CORTE VEM ANTES DO FILTRO. Com o filtro da regra
+      // valendo, cortar 12 candidatos por ORDEM ALFABÉTICA escolhe os errados: a
+      // NP-FZ100 recebia os 12 primeiros de Cameras (todos URSA, V-Mount), o
+      // filtro reprovava os 12 e a lista saía VAZIA, embora 38 câmeras do
+      // catálogo aceitem NP-FZ100. Em regra com spec, varre a categoria inteira
+      // (Cameras = 321) e deixa o filtro separar.
+      const filtroDeclarado: any = rule.filtros_compatibilidade || {}
+      const temFiltroDeSpec =
+        typeof filtroDeclarado?.spec === 'string' && filtroDeclarado.spec.trim() !== ''
+      const limitCandidates = temFiltroDeSpec ? 800 : Math.max(rule.max_sugestoes * 4, 12)
 
       // Buscar produtos da categoria alvo (pelo category_id ou pelo nome da categoria)
       // C3: order by explícito (sem ele o "limit" devolvia sempre os primeiros
@@ -894,13 +903,37 @@ ${finalCandidates
       }
     }
 
+    // C5c (07/12/2026) — TETO POR DESTINO NO RESULTADO DA IA.
+    // Com o filtro valendo, a NP-FZ100 passou a listar 20 câmeras (todas NP-FZ100):
+    // certo no par, errado no volume. O catálogo nunca passou de 6 itens em
+    // ai_related_ids (média 2,8) e a regra declara max_sugestoes. Corta por destino
+    // respeitando o max_sugestoes da regra que originou o item, com teto global 6.
+    const maxPorRegra = new Map<string, number>()
+    activeRules.forEach((r: any) => maxPorRegra.set(r.id, Math.max(1, r.max_sugestoes || 3)))
+    const TETO_GLOBAL = 6
+    const contagemPorDestino = new Map<string, number>()
+    const idsFinais: string[] = []
+    for (const id of finalAiRelatedIds) {
+      if (idsFinais.length >= TETO_GLOBAL) break
+      const poolItem = validCandidateMap.get(id)
+      const chave = poolItem?.rule_target_category || 'sem_categoria'
+      const limite =
+        poolItem?.rule_id === 'mesma_categoria' ? 1 : maxPorRegra.get(poolItem?.rule_id || '') || 3
+      const usados = contagemPorDestino.get(chave) || 0
+      if (usados >= limite) continue
+      contagemPorDestino.set(chave, usados + 1)
+      idsFinais.push(id)
+    }
+
     // 5. Persistir em products: ai_related_ids + ai_related_meta (similares da IA)
     //    O equivalente entra logo depois: ele é decidido no banco, não pela IA.
     const { error: updateError } = await supabase
       .from('products')
       .update({
-        ai_related_ids: finalAiRelatedIds,
-        ai_related_meta: aiRelatedMeta,
+        ai_related_ids: idsFinais,
+        ai_related_meta: Object.fromEntries(
+          idsFinais.filter((id) => aiRelatedMeta[id]).map((id) => [id, aiRelatedMeta[id]]),
+        ),
       })
       .eq('id', productId)
 

@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase/client'
 import { Link, useNavigate } from 'react-router-dom'
 import { useDebounce } from '@/hooks/use-debounce'
 import { ImageWithFallback } from '@/components/ImageWithFallback'
+import { eventoBuscaInterna } from '@/lib/analytics'
 
 export function DirectSearch() {
   const [query, setQuery] = useState('')
@@ -77,6 +78,7 @@ export function DirectSearch() {
           onKeyDown={(e) => {
             if (e.key === 'Enter' && query.trim()) {
               setOpen(false)
+              eventoBuscaInterna('topo', query, results.length)
               navigate(`/search?q=${encodeURIComponent(query)}&type=database`)
             }
           }}
@@ -98,6 +100,7 @@ export function DirectSearch() {
               onClick={() => {
                 setOpen(false)
                 setQuery('')
+                eventoBuscaInterna('topo', debouncedQuery, results.length)
               }}
               className="flex items-center gap-4 p-4 hover:bg-muted/80 transition-colors border-b border-border/50 last:border-0"
             >
@@ -127,6 +130,7 @@ export function DirectSearch() {
           <button
             onClick={() => {
               setOpen(false)
+              eventoBuscaInterna('topo', query, results.length)
               navigate(`/search?q=${encodeURIComponent(query)}&type=database`)
             }}
             className="w-full p-4 text-sm text-center text-primary font-medium hover:bg-muted/50 transition-colors"

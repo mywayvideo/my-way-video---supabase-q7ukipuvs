@@ -44,6 +44,7 @@ import { ProductCard } from '@/components/ProductCard'
 import { NcmTaxTooltip } from '@/components/NcmTaxTooltip'
 import { CompatibleAccessoriesSection } from '@/components/product/CompatibleAccessoriesSection'
 import { useWhatsappNumber } from '@/hooks/use-whatsapp'
+import { eventoVerProduto, eventoPedidoConsulta } from '@/lib/analytics'
 // COMENTARIO PARA FORÇAR DEPLOY - 0001
 
 const formatNCM = (ncm?: string | number | null) => {
@@ -510,7 +511,12 @@ export default function Product() {
       .select('*, manufacturer:manufacturers(*)')
       .eq('id', id)
       .single()
-      .then(({ data }) => data && setProduct(data as any))
+      .then(({ data }) => {
+        if (!data) return
+        setProduct(data as any)
+        // medição: abertura da página do produto (N1/N4)
+        eventoVerProduto(data as any, location.state ? 'interno' : 'direto')
+      })
   }, [id, location.pathname, location.search])
 
   const displayWeight = (w: number | null) => {
@@ -868,6 +874,11 @@ export default function Product() {
                   size="lg"
                   disabled={product.is_discontinued}
                   onClick={() => {
+                    // medição: é o clique que vira conversa comercial
+                    eventoPedidoConsulta('whatsapp', {
+                      produto_id: product.id,
+                      produto_nome: product.name,
+                    })
                     openWhatsapp(
                       `Olá, gostaria de uma cotação personalizada para o produto: ${product.name}`,
                     )
@@ -937,7 +948,13 @@ export default function Product() {
                   type="button"
                   className="w-full mt-6"
                   size="lg"
-                  onClick={() => setIsAiChatOpen(true)}
+                  onClick={() => {
+                    eventoPedidoConsulta('consultor', {
+                      produto_id: product.id,
+                      produto_nome: product.name,
+                    })
+                    setIsAiChatOpen(true)
+                  }}
                 >
                   Fazer Pergunta
                 </Button>

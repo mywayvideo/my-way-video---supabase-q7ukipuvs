@@ -134,6 +134,10 @@ export default function Product() {
 
   // Related Products State
   const [relatedProducts, setRelatedProducts] = useState<any[]>([])
+  // Separação por FUNÇÃO (decisão do Patrick, 05/12): o que se usa JUNTO e o que
+  // pode SUBSTITUIR o produto. O metadado grava `tipo`; antes ele era ignorado.
+  const [relatedComplementary, setRelatedComplementary] = useState<any[]>([])
+  const [relatedEquivalents, setRelatedEquivalents] = useState<any[]>([])
   const [isLoadingRelated, setIsLoadingRelated] = useState(false)
 
   // BRL Pricing Modal State
@@ -344,8 +348,20 @@ export default function Product() {
             .select('*, manufacturer:manufacturers(*)')
             .in('id', relatedIds)
             .eq('is_discontinued', false)
-            .limit(8)
+            .limit(12)
           if (relatedData && relatedData.length > 0 && mounted) {
+            // Classifica pela FUNÇÃO gravada em ai_related_meta.tipo.
+            // equivalente = pode substituir | complementar/essencial = use junto
+            // Tipo desconhecido (legado) cai em "use junto", nunca em equivalente.
+            const equiv: any[] = []
+            const compl: any[] = []
+            for (const rp of relatedData) {
+              const t = String((meta[rp.id] as any)?.tipo || '').toLowerCase()
+              if (t === 'equivalente') equiv.push(rp)
+              else compl.push(rp)
+            }
+            setRelatedComplementary(compl)
+            setRelatedEquivalents(equiv)
             setRelatedProducts(relatedData)
             return
           }
@@ -959,10 +975,39 @@ export default function Product() {
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
-                {relatedProducts.map((p) => (
-                  <ProductCard key={p.id} product={p} />
-                ))}
+              <div className="space-y-12">
+                {relatedComplementary.length > 0 && (
+                  <div>
+                    <h3 className="text-lg font-semibold mb-4 text-muted-foreground">
+                      Use junto com este equipamento
+                    </h3>
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
+                      {relatedComplementary.map((p) => (
+                        <ProductCard key={p.id} product={p} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {relatedEquivalents.length > 0 && (
+                  <div>
+                    <h3 className="text-lg font-semibold mb-4 text-muted-foreground">
+                      Pode substituir este equipamento
+                    </h3>
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
+                      {relatedEquivalents.map((p) => (
+                        <ProductCard key={p.id} product={p} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {/* legado: veio só por ai_related_ids, sem tipo */}
+                {relatedComplementary.length === 0 && relatedEquivalents.length === 0 && (
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
+                    {relatedProducts.map((p) => (
+                      <ProductCard key={p.id} product={p} />
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

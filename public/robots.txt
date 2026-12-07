@@ -1,0 +1,18 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /dashboard-admin
+Disallow: /cart
+Disallow: /checkout
+Disallow: /favorites
+Disallow: /login
+Disallow: /signup
+Disallow: /forgot-password
+Disallow: /reset-password
+Disallow: /migration-setup
+Disallow: /ncm-demo
+Disallow: /search
+Disallow: /search-results
+
+Sitemap: https://www.mywayvideo.com/sitemap.xml

@@ -134,8 +134,6 @@ function htmlPagina(
     <meta property="og:url" content="${url}" />
     <meta property="og:image" content="${esc(imagem)}" />
     <meta property="og:image:alt" content="${esc(titulo)}" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="1200" />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${esc(titulo)}" />

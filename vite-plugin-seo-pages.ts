@@ -1,25 +1,24 @@
 /**
  * vite-plugin-seo-pages.ts — gera as páginas de produto e categoria DURANTE o build.
  *
- * POR QUE AQUI E NÃO COMO ARQUIVO NO REPOSITÓRIO
- * A primeira tentativa gerou 1.088 HTMLs em public/ e os versionou. O volume
- * estourou o tempo da validação do Skip (setup, staticAnalysis e build voltavam
- * "operation aborted due to timeout") e nada era publicado: o site continuava no
- * build antigo. Aqui os arquivos nascem dentro de dist/ no momento do build,
- * portanto o mesmo resultado chega ao servidor sem pesar no repositório.
+ * COMO FUNCIONA
+ * Roda em `closeBundle`, depois de o Vite escrever `dist/index.html` com os nomes
+ * REAIS do bundle (que têm hash e mudam a cada build). Para cada produto e
+ * categoria, copia esse `dist/index.html` e troca apenas as meta tags do <head>:
+ * título, descrição, canonical, og:*, twitter:* e JSON-LD.
+ *
+ * ⚠ CORREÇÃO IMPORTANTE (08/12/2026)
+ * A primeira versão montava o HTML do zero e carregava `/src/main.tsx`. Em
+ * produção esse caminho NÃO existe (o arquivo é o entrypoint do TypeScript, não
+ * um arquivo servido), então a página chegava com as meta tags certas e o app
+ * nunca montava: o <div id="root"> ficava vazio e o visitante via página em
+ * branco. Verificado no navegador: rootChildren = 0. Agora o template é o próprio
+ * dist/index.html, que já traz o bundle correto — a página sempre renderiza.
  *
  * DE ONDE VEM O DADO
- * 1. `work/seo/catalogo-seo.json` — cópia do catálogo (id, nome, descrição curta,
- *    imagem, marca, categoria). É o caminho normal: o build não depende de rede
- *    e nunca falha por causa do banco.
- * 2. Se o arquivo não existir, tenta o PostgREST público. Se também falhar,
- *    o build segue SEM as páginas extras — nunca quebra o site por causa de SEO.
- *
- * O QUE CADA PÁGINA LEVA
- * title, description, canonical, og:*, twitter:* e JSON-LD (Product /
- * CollectionPage), mais o mesmo bundle do app. O React sobrescreve o conteúdo ao
- * montar, então a página continua funcionando como SPA — mas o Google e o
- * WhatsApp, que não executam JavaScript, já recebem tudo no HTML.
+ * `GET /rest/v1/products` no PostgREST público (mesma chave anon que o site usa
+ * no navegador), com `is_discontinued=not.is.true`. Se a rede falhar, o build
+ * segue SEM as páginas extras: SEO nunca derruba o site.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -27,9 +26,6 @@ import type { Plugin } from 'vite'
 
 const SITE = 'https://www.mywayvideo.com'
 const SUFIXO = 'My Way Video'
-const DESCRICAO_PADRAO =
-  'Especialista em produtos, soluções e projetos de audiovisual profissional. ' +
-  'Câmeras, lentes, switchers e infraestrutura de broadcast com entrega no Brasil.'
 
 const SUPABASE = 'https://ymlkyspcznrrmlktudxx.supabase.co'
 const CHAVE_ANON =
@@ -67,11 +63,17 @@ type Produto = {
 }
 type Categoria = { id: string; n: string; d?: string | null; q?: number }
 
-/** texto de uma linha, sem HTML, cortado em palavra inteira */
+/** texto de uma linha, sem HTML e sem markdown, cortado em palavra inteira */
 function limpar(texto?: string | null, limite?: number): string {
   if (!texto) return ''
   let t = String(texto)
     .replace(/<[^>]+>/g, ' ')
+    // tabela markdown da ficha técnica: "| Especificação | Detalhes |"
+    .replace(/\|/g, ' ')
+    // negrito/itálico/código do markdown
+    .replace(/[*_`#]+/g, '')
+    // linhas que são só separador de tabela (---|---)
+    .replace(/-{3,}/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   if (limite && t.length > limite) {
@@ -91,76 +93,64 @@ function esc(s: string): string {
     .replace(/"/g, '&quot;')
 }
 
-function descricaoProduto(p: Produto): string {
-  const partes: string[] = []
-  const d = limpar(p.d, 110)
-  if (d) partes.push(d)
-  if (p.m) partes.push(limpar(p.m, 40))
-  if (p.c) partes.push(limpar(p.c, 40))
-  let texto = partes.filter(Boolean).join(' · ')
-  if (texto.length < 60) {
-    const t = limpar(p.t, 90)
-    if (t) texto = texto ? `${texto} · ${t}` : t
-  }
-  if (texto.length < 40) {
-    texto = `${limpar(p.name, 110)} na My Way Video, audiovisual profissional com entrega no Brasil.`
-  }
-  return texto
+function jsonldTag(obj: Record<string, unknown>): string {
+  return `<script type="application/ld+json">${JSON.stringify(obj).replace(/<\//g, '<\\/')}</script>`
 }
 
-function htmlPagina(
+/**
+ * Monta a página a partir do index.html JÁ CONSTRUÍDO.
+ * Preserva todos os <script> (bundle com hash, skip.js, gtag) e troca só o head SEO.
+ */
+function paginaDoBase(
+  base: string,
   titulo: string,
   descricao: string,
   url: string,
   imagem: string,
   jsonld?: Record<string, unknown>,
 ): string {
-  const ld = jsonld
-    ? `\n    <script type="application/ld+json">${JSON.stringify(jsonld).replace(/<\//g, '<\\/')}</script>`
-    : ''
-  return `<!doctype html>
-<html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${esc(titulo)}</title>
-    <meta name="description" content="${esc(descricao)}" />
-    <link rel="canonical" href="${url}" />
+  let html = base
 
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="${SUFIXO}" />
-    <meta property="og:title" content="${esc(titulo)}" />
-    <meta property="og:description" content="${esc(descricao)}" />
-    <meta property="og:url" content="${url}" />
-    <meta property="og:image" content="${esc(imagem)}" />
-    <meta property="og:image:alt" content="${esc(titulo)}" />
+  // título
+  if (/<title>[\s\S]*?<\/title>/i.test(html)) {
+    html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${esc(titulo)}</title>`)
+  } else {
+    html = html.replace('</head>', `<title>${esc(titulo)}</title></head>`)
+  }
 
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="${esc(titulo)}" />
-    <meta name="twitter:description" content="${esc(descricao)}" />
-    <meta name="twitter:image" content="${esc(imagem)}" />
+  // descrição
+  if (/<meta\s+name="description"[^>]*>/i.test(html)) {
+    html = html.replace(
+      /<meta\s+name="description"[^>]*>/i,
+      `<meta name="description" content="${esc(descricao)}" />`,
+    )
+  }
 
-    <link rel="icon" href="/favicon.ico" />
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-X9L69KGD27"></script>
-    <script>
-      window.dataLayer = window.dataLayer || []
-      function gtag() {
-        dataLayer.push(arguments)
-      }
-      gtag('js', new Date())
-      gtag('config', 'G-X9L69KGD27')
-    </script>${ld}
-  </head>
+  // remove o que o index.html trouxer de og/twitter/canonical, para não duplicar
+  html = html
+    .replace(/\s*<meta\s+property="og:[^"]*"[^>]*>/gi, '')
+    .replace(/\s*<meta\s+name="twitter:[^"]*"[^>]*>/gi, '')
+    .replace(/\s*<link\s+rel="canonical"[^>]*>/gi, '')
 
-  <body>
-    <div id="root"></div>
-    <!-- @skip-protected: Do not remove. Required for app features. -->
-    <script src="https://goskip.dev/skip.js"></script>
-    <!-- @skip-protected: Do not remove. App entrypoint. -->
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
-`
+  const bloco = [
+    `<link rel="canonical" href="${url}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="${SUFIXO}" />`,
+    `<meta property="og:title" content="${esc(titulo)}" />`,
+    `<meta property="og:description" content="${esc(descricao)}" />`,
+    `<meta property="og:url" content="${url}" />`,
+    `<meta property="og:image" content="${esc(imagem)}" />`,
+    `<meta property="og:image:alt" content="${esc(titulo)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${esc(titulo)}" />`,
+    `<meta name="twitter:description" content="${esc(descricao)}" />`,
+    `<meta name="twitter:image" content="${esc(imagem)}" />`,
+    jsonld ? jsonldTag(jsonld) : '',
+  ]
+    .filter(Boolean)
+    .join('\n    ')
+
+  return html.replace('</head>', `  ${bloco}\n  </head>`)
 }
 
 function gravar(arquivo: string, conteudo: string) {
@@ -168,28 +158,16 @@ function gravar(arquivo: string, conteudo: string) {
   fs.writeFileSync(arquivo, conteudo, 'utf8')
 }
 
-async function carregarCatalogo(raiz: string): Promise<{
+async function carregarCatalogo(): Promise<{
   produtos: Produto[]
   categorias: Categoria[]
-  origem: string
 }> {
-  const local = path.join(raiz, 'work', 'seo', 'catalogo-seo.json')
-  if (fs.existsSync(local)) {
-    const bruto = JSON.parse(fs.readFileSync(local, 'utf8'))
-    return {
-      produtos: bruto.produtos || [],
-      categorias: bruto.categorias || [],
-      origem: 'arquivo local',
-    }
-  }
-
-  // caminho de emergência: o mesmo PostgREST que o site usa
   const cab = {
     apikey: CHAVE_ANON,
     Authorization: `Bearer ${CHAVE_ANON}`,
     Accept: 'application/json',
   }
-  const buscar = async (recurso: string, select: string, filtro = '') => {
+  const buscar = async (recurso: string, select: string, filtro: string) => {
     const itens: any[] = []
     for (let inicio = 0; ; inicio += 500) {
       const url =
@@ -197,7 +175,7 @@ async function carregarCatalogo(raiz: string): Promise<{
         `&limit=500&offset=${inicio}&order=name.asc` +
         (filtro ? `&${filtro}` : '')
       const r = await fetch(url, { headers: cab })
-      if (!r.ok) throw new Error(`PostgREST ${r.status}`)
+      if (!r.ok) throw new Error(`PostgREST ${r.status} em ${recurso}`)
       const bloco = (await r.json()) as any[]
       itens.push(...bloco)
       if (bloco.length < 500) break
@@ -210,28 +188,26 @@ async function carregarCatalogo(raiz: string): Promise<{
     'id,name,image_url,description,technical_info,sku,manufacturer:manufacturers(name),category:categories(name)',
     'is_discontinued=not.is.true',
   )
-  const produtos: Produto[] = brutos
-    .filter((p) => !p.is_discontinued)
-    .map((p) => ({
-      id: p.id,
-      name: p.name,
-      img: p.image_url,
-      d: limpar(p.description, 160),
-      t: limpar(p.technical_info, 140),
-      m: p.manufacturer?.name || '',
-      c: p.category?.name || '',
-      s: p.sku || '',
-    }))
-  const cats = await buscar('categories', 'id,name,description')
+  const produtos: Produto[] = brutos.map((p) => ({
+    id: p.id,
+    name: p.name,
+    img: p.image_url,
+    d: p.description,
+    t: p.technical_info,
+    m: p.manufacturer?.name || '',
+    c: p.category?.name || '',
+    s: p.sku || '',
+  }))
+  const cats = await buscar('categories', 'id,name,description', '')
   const contagem: Record<string, number> = {}
   for (const p of produtos) if (p.c) contagem[p.c] = (contagem[p.c] || 0) + 1
   const categorias: Categoria[] = cats.map((c) => ({
     id: c.id,
     n: c.name,
-    d: limpar(c.description, 150),
+    d: c.description,
     q: contagem[c.name] || 0,
   }))
-  return { produtos, categorias, origem: 'PostgREST' }
+  return { produtos, categorias }
 }
 
 export function seoPages(): Plugin {
@@ -247,16 +223,26 @@ export function seoPages(): Plugin {
     },
     async closeBundle() {
       const destino = path.isAbsolute(saida) ? saida : path.join(raiz, saida)
-      let catalogo
-      try {
-        catalogo = await carregarCatalogo(raiz)
-      } catch (e) {
-        // SEO nunca derruba o build: sem catálogo, o site publica como antes.
-        console.warn(`[seo-pages] catálogo indisponível, páginas não geradas: ${e}`)
+      const baseArquivo = path.join(destino, 'index.html')
+      if (!fs.existsSync(baseArquivo)) {
+        console.warn('[seo-pages] dist/index.html não encontrado, nada gerado')
+        return
+      }
+      // o template é o index já construído: traz o bundle com hash correto
+      const base = fs.readFileSync(baseArquivo, 'utf8')
+      if (!/\/assets\/index-[^"]+\.js/.test(base)) {
+        console.warn('[seo-pages] index.html sem bundle /assets, geração cancelada por segurança')
         return
       }
 
-      const { produtos, categorias, origem } = catalogo
+      let catalogo
+      try {
+        catalogo = await carregarCatalogo()
+      } catch (e) {
+        console.warn(`[seo-pages] catálogo indisponível, páginas não geradas: ${e}`)
+        return
+      }
+      const { produtos, categorias } = catalogo
       if (produtos.length === 0) {
         console.warn('[seo-pages] catálogo vazio, nada gerado')
         return
@@ -267,8 +253,11 @@ export function seoPages(): Plugin {
 
       for (const p of produtos) {
         const nome = limpar(p.name)
+        // título: não corta o nome do produto. Se passar de 62, encurta só o
+        // sufixo da marca, que é o menos informativo.
         let titulo = `${nome} | ${SUFIXO}`
-        if (titulo.length > 62) titulo = `${limpar(p.name, 46)} | ${SUFIXO}`
+        if (titulo.length > 62) titulo = `${nome} — ${SUFIXO}`
+        if (titulo.length > 70) titulo = nome
         const descricao = descricaoProduto(p)
         const url = `${SITE}/product/${p.id}`
         const imagem = p.img || `${SITE}/og-image.png`
@@ -288,7 +277,7 @@ export function seoPages(): Plugin {
 
         gravar(
           path.join(destino, 'product', p.id, 'index.html'),
-          htmlPagina(titulo, descricao, url, imagem, ld),
+          paginaDoBase(base, titulo, descricao, url, imagem, ld),
         )
         urls.push({ loc: url, freq: 'weekly', pri: '0.8' })
       }
@@ -296,18 +285,19 @@ export function seoPages(): Plugin {
       for (const c of categorias) {
         const nome = limpar(c.n)
         let titulo = `${nome} — equipamentos e soluções | ${SUFIXO}`
-        if (titulo.length > 62) titulo = `${limpar(c.n, 46)} | ${SUFIXO}`
+        if (titulo.length > 62) titulo = `${nome} — ${SUFIXO}`
+        if (titulo.length > 70) titulo = nome
         const descricao =
-          (c.d && limpar(c.d, 155)) ||
-          `${limpar(c.n)}: ${c.q ?? 0} itens de audiovisual profissional com entrega no Brasil e retirada em Miami.`
+          limpar(c.d, 155) ||
+          `${nome}: ${c.q ?? 0} itens de audiovisual profissional com entrega no Brasil e retirada em Miami.`
         const url = `${SITE}/categoria/${c.id}`
         const imagem = `${SITE}/og-image.png`
         gravar(
           path.join(destino, 'categoria', c.id, 'index.html'),
-          htmlPagina(titulo, descricao, url, imagem, {
+          paginaDoBase(base, titulo, descricao, url, imagem, {
             '@context': 'https://schema.org',
             '@type': 'CollectionPage',
-            name: limpar(c.n),
+            name: nome,
             url,
           }),
         )
@@ -346,25 +336,30 @@ export function seoPages(): Plugin {
       ].join('\n')
       gravar(path.join(destino, 'robots.txt'), robots)
 
-      // home também ganha canonical próprio: hoje o Google a trata como duplicata
-      const home = path.join(destino, 'index.html')
-      if (fs.existsSync(home)) {
-        let h = fs.readFileSync(home, 'utf8')
-        if (!h.includes('rel="canonical"')) {
-          h = h.replace(
-            '</head>',
-            `  <link rel="canonical" href="${SITE}/" />\n    <meta property="og:url" content="${SITE}/" />\n    <meta name="twitter:card" content="summary_large_image" />\n  </head>`,
-          )
-          fs.writeFileSync(home, h, 'utf8')
-        }
-      }
-
       console.log(
-        `[seo-pages] ${produtos.length} produtos + ${categorias.length} categorias via ${origem}; ` +
+        `[seo-pages] ${produtos.length} produtos + ${categorias.length} categorias; ` +
           `${semImagem} sem foto própria usam /og-image.png`,
       )
     },
   }
+}
+
+/** descrição do produto: descrição real, marca e categoria, sem markdown */
+function descricaoProduto(p: Produto): string {
+  const partes: string[] = []
+  const d = limpar(p.d, 110)
+  if (d) partes.push(d)
+  if (p.m) partes.push(limpar(p.m, 40))
+  if (p.c) partes.push(limpar(p.c, 40))
+  let texto = partes.filter(Boolean).join(' · ')
+  if (texto.length < 60) {
+    const t = limpar(p.t, 90)
+    if (t) texto = texto ? `${texto} · ${t}` : t
+  }
+  if (texto.length < 40) {
+    texto = `${limpar(p.name, 110)} na My Way Video, audiovisual profissional com entrega no Brasil.`
+  }
+  return texto
 }
 
 export default seoPages

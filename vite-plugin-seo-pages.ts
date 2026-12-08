@@ -189,12 +189,13 @@ async function carregarCatalogo(raiz: string): Promise<{
     Authorization: `Bearer ${CHAVE_ANON}`,
     Accept: 'application/json',
   }
-  const buscar = async (recurso: string, select: string) => {
+  const buscar = async (recurso: string, select: string, filtro = '') => {
     const itens: any[] = []
     for (let inicio = 0; ; inicio += 500) {
       const url =
         `${SUPABASE}/rest/v1/${recurso}?select=${encodeURIComponent(select)}` +
-        `&limit=500&offset=${inicio}&order=name.asc`
+        `&limit=500&offset=${inicio}&order=name.asc` +
+        (filtro ? `&${filtro}` : '')
       const r = await fetch(url, { headers: cab })
       if (!r.ok) throw new Error(`PostgREST ${r.status}`)
       const bloco = (await r.json()) as any[]
@@ -207,6 +208,7 @@ async function carregarCatalogo(raiz: string): Promise<{
   const brutos = await buscar(
     'products',
     'id,name,image_url,description,technical_info,sku,manufacturer:manufacturers(name),category:categories(name)',
+    'is_discontinued=not.is.true',
   )
   const produtos: Produto[] = brutos
     .filter((p) => !p.is_discontinued)

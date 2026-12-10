@@ -153,6 +153,28 @@ function paginaDoBase(
   return html.replace('</head>', `  ${bloco}\n  </head>`)
 }
 
+/**
+ * Página que continua sendo o app (mesmo bundle) mas sai com noindex no HTML
+ * servido — fechar no servidor o que o robots.txt só pede para não rastrear.
+ *
+ * POR QUE (medido em 10/12/2026): o host devolve a casca da home com 200 e
+ * canonical para a home em QUALQUER caminho sem arquivo próprio — /cart,
+ * /search?q=fx5, /login, /404. Para o Google isso não é "página bloqueada",
+ * é duplicata da home, e /search?q= cria endereços infinitos que consomem o
+ * rastreamento que deveria ir aos 1.064 produtos. O robots.txt já pede
+ * Disallow nessas rotas, mas Disallow impede rastrear, não impede indexar.
+ */
+function paginaNoindex(base: string, titulo: string, url: string, imagem: string): string {
+  const html = paginaDoBase(
+    base,
+    titulo,
+    'Página de uso interno do site My Way Video.',
+    url,
+    imagem,
+  )
+  return html.replace('</head>', '  <meta name="robots" content="noindex, nofollow" />\n  </head>')
+}
+
 function gravar(arquivo: string, conteudo: string) {
   fs.mkdirSync(path.dirname(arquivo), { recursive: true })
   fs.writeFileSync(arquivo, conteudo, 'utf8')
@@ -304,15 +326,73 @@ export function seoPages(): Plugin {
         urls.push({ loc: url, freq: 'weekly', pri: '0.6' })
       }
 
-      for (const [rota, pri] of [
-        ['', '1.0'],
-        ['/terms-of-service', '0.3'],
-        ['/privacy-policy', '0.3'],
-        ['/refund-policy', '0.3'],
-        ['/shipping-policy', '0.3'],
-      ] as [string, string][]) {
+      // ---- páginas institucionais: cada URL do sitemap com HTML próprio ----
+      // O sitemap já listava estas 4 rotas, mas nenhuma tinha arquivo: o host
+      // devolvia a casca da home (200, title da home, canonical da home). Ou
+      // seja, o sitemap apontava 4 duplicatas da home. Medido em 10/12/2026.
+      const INSTITUCIONAIS: [string, string, string, string][] = [
+        ['', '1.0', '', ''],
+        [
+          '/terms-of-service',
+          '0.3',
+          'Termos de Uso | My Way Video',
+          'Termos de uso do site e das compras na My Way Video.',
+        ],
+        [
+          '/privacy-policy',
+          '0.3',
+          'Política de Privacidade | My Way Video',
+          'Como a My Way Video trata os dados pessoais dos clientes e visitantes do site.',
+        ],
+        [
+          '/refund-policy',
+          '0.3',
+          'Política de Devolução | My Way Video',
+          'Regras de devolução, troca e reembolso dos produtos vendidos pela My Way Video.',
+        ],
+        [
+          '/shipping-policy',
+          '0.3',
+          'Política de Envio | My Way Video',
+          'Prazos, modalidades e condições de envio dos produtos da My Way Video.',
+        ],
+      ]
+
+      for (const [rota, pri, titulo, descricao] of INSTITUCIONAIS) {
         urls.push({ loc: SITE + rota, freq: 'monthly', pri })
+        if (rota === '') continue // a home já é o dist/index.html
+        gravar(
+          path.join(destino, rota.replace(/^\//, ''), 'index.html'),
+          paginaDoBase(base, titulo, descricao, SITE + rota, `${SITE}/og-image.png`, {
+            '@context': 'https://schema.org',
+            '@type': 'WebPage',
+            name: titulo,
+            url: SITE + rota,
+          }),
+        )
       }
+
+      // ---- rotas que NÃO devem estar no índice: noindex servido pelo host ----
+      let fechadas = 0
+      for (const rota of EXCLUIR_ROBOTS) {
+        gravar(
+          path.join(destino, rota.replace(/^\//, ''), 'index.html'),
+          paginaNoindex(base, `${SUFIXO} — página interna`, SITE + rota, `${SITE}/og-image.png`),
+        )
+        fechadas++
+      }
+      console.log(`[seo-pages] ${fechadas} rotas internas fechadas com noindex`)
+
+      // ---- 404 próprio: se o host servir dist/404.html para caminho
+      // inexistente, o visitante vê uma página de erro em vez da home, e o
+      // robô lê noindex em vez de mais uma duplicata da home.
+      const pagina404 = paginaNoindex(
+        base,
+        'Página não encontrada | ' + SUFIXO,
+        SITE + '/404.html',
+        SITE + '/og-image.png',
+      )
+      gravar(path.join(destino, '404.html'), pagina404)
 
       const sitemap = [
         '<?xml version="1.0" encoding="UTF-8"?>',

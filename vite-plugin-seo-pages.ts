@@ -34,12 +34,55 @@ const CHAVE_ANON =
   'LCJpYXQiOjE3ODE4NzY4NTUsImV4cCI6MjA5NzQ1Mjg1NX0.' +
   'd88Y0xNeUXVYaNXmY53g4QYLpikvZHtnIA5GeINgI68'
 
+// Rotas de uso interno: saem com noindex no HTML servido.
+//
+// ESCOPO COMPLETO (11/12/2026): a primeira lista tinha só as 14 rotas do
+// robots.txt e deixava de fora tudo o que vive DEPOIS delas — as 31 telas de
+// /admin/*, /products/new, /products/edit e /checkout/success. Medido no ar:
+// /admin/dashboard, /admin/products, /admin/metrics e /products/new devolviam
+// 200 com o HTML da home, title da home e canonical da home. /products/* nem
+// estava no robots.txt, então era duplicata da home sem nenhuma proteção.
+// O host não tem fallback de SPA: caminho sem arquivo próprio recebe a home,
+// e é por isso que a lista precisa ser explícita, rota por rota.
 const EXCLUIR_ROBOTS = [
   '/admin',
+  '/admin/ai',
+  '/admin/ai-providers',
+  '/admin/ai-settings',
+  '/admin/avpro-keywords',
+  '/admin/bh-update',
+  '/admin/catalog',
+  '/admin/categories',
+  '/admin/checkout-assistido',
+  '/admin/compatibility-review',
+  '/admin/customers',
+  '/admin/dashboard',
+  '/admin/discounts',
+  '/admin/import-review',
+  '/admin/metrics',
+  '/admin/nab-hub',
+  '/admin/ncm-support',
+  '/admin/orders',
+  '/admin/payment-config',
+  '/admin/price-checks',
+  '/admin/pricing',
+  '/admin/product-cache',
+  '/admin/products',
+  '/admin/profile',
+  '/admin/related-review',
+  '/admin/related-rules',
+  '/admin/scansource',
+  '/admin/search-test',
+  '/admin/settings',
+  '/admin/shipping-config',
+  '/admin/sku-standardization',
   '/dashboard',
   '/dashboard-admin',
+  '/products/new',
+  '/products/edit',
   '/cart',
   '/checkout',
+  '/checkout/success',
   '/favorites',
   '/login',
   '/signup',
@@ -50,6 +93,11 @@ const EXCLUIR_ROBOTS = [
   '/search',
   '/search-results',
 ]
+
+// Rotas de /products e /admin que levam parâmetro no fim (/:id). O arquivo
+// gerado cobre o prefixo, não o id; elas continuam protegidas pelo robots.txt
+// e, no caso de /admin/*, pelo ProtectedRoute.
+const PREFIXOS_PROTEGIDOS = ['/admin', '/products', '/dashboard']
 
 type Produto = {
   id: string
@@ -406,9 +454,12 @@ export function seoPages(): Plugin {
       ].join('\n')
       gravar(path.join(destino, 'sitemap.xml'), sitemap)
 
+      // robots.txt: cobre também os prefixos com parâmetro, que não têm
+      // arquivo próprio (Disallow é por prefixo).
       const robots = [
         'User-agent: *',
         'Allow: /',
+        ...PREFIXOS_PROTEGIDOS.map((r) => `Disallow: ${r}`),
         ...EXCLUIR_ROBOTS.map((r) => `Disallow: ${r}`),
         '',
         `Sitemap: ${SITE}/sitemap.xml`,

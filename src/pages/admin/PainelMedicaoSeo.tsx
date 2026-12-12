@@ -37,6 +37,10 @@ type LinhaPainel = {
 
 const num = (v: number | null | undefined) => (v === null || v === undefined ? 0 : Number(v))
 const br = (v: number | null | undefined) => num(v).toLocaleString('pt-BR')
+// Ausência de medição NÃO é zero: o Search Console publica com 2 a 3 dias de atraso
+// e o dia de hoje ainda está em andamento. Zero é um número; "sem medição" é outro.
+const med = (v: number | null | undefined) =>
+  v === null || v === undefined ? '—' : Number(v).toLocaleString('pt-BR')
 
 function diaBR(iso: string) {
   const [a, m, d] = iso.split('-')
@@ -197,14 +201,22 @@ export function PainelMedicaoSeo() {
           titulo="Cliques no Google"
           valor={br(totalCliques)}
           origem="Search Console"
-          ajuda={`${br(hoje.impressoes)} impressões no último dia registrado`}
+          ajuda={
+            hoje.impressoes === null || hoje.impressoes === undefined
+              ? 'Search Console ainda não publicou este dia'
+              : `${br(hoje.impressoes)} impressões no último dia registrado`
+          }
           icone={<MousePointerClick className="w-4 h-4" />}
         />
         <Indicador
           titulo="Termos no top 10"
           valor={br(hoje.termos_top10)}
           origem="Search Console"
-          ajuda={`Posição média ${num(hoje.posicao_media).toFixed(1)} — número N3 do objetivo`}
+          ajuda={
+            hoje.posicao_media === null || hoje.posicao_media === undefined
+              ? 'Search Console ainda não publicou este dia'
+              : `Posição média ${num(hoje.posicao_media).toFixed(1)} — número N3 do objetivo`
+          }
           icone={<Search className="w-4 h-4" />}
         />
       </div>
@@ -240,7 +252,9 @@ export function PainelMedicaoSeo() {
         <CardHeader>
           <CardTitle className="text-base">Dia a dia</CardTitle>
           <CardDescription>
-            Uma linha por dia coletado. A série começa quando a tag entrou no site, em 07/12/2026.
+            Uma linha por dia coletado. A série começa quando a tag entrou no site, em 07/12/2026. O
+            Search Console publica com 2 a 3 dias de atraso, por isso os últimos dias aparecem com
+            "—" nas colunas do Google: é ausência de medição, não zero.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -268,10 +282,12 @@ export function PainelMedicaoSeo() {
                     <TableCell className="text-right">{br(l.busca_interna)}</TableCell>
                     <TableCell className="text-right">{br(l.ver_produto)}</TableCell>
                     <TableCell className="text-right">{br(l.pedido_consulta)}</TableCell>
-                    <TableCell className="text-right">{br(l.impressoes)}</TableCell>
-                    <TableCell className="text-right">{br(l.cliques)}</TableCell>
+                    <TableCell className="text-right">{med(l.impressoes)}</TableCell>
+                    <TableCell className="text-right">{med(l.cliques)}</TableCell>
                     <TableCell className="text-right">
-                      {num(l.posicao_media) ? num(l.posicao_media).toFixed(1) : '—'}
+                      {l.posicao_media === null || l.posicao_media === undefined
+                        ? '—'
+                        : num(l.posicao_media).toFixed(1)}
                     </TableCell>
                   </TableRow>
                 ))}

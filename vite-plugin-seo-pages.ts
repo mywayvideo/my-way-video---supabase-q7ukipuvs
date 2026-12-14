@@ -126,6 +126,7 @@ function limpar(texto?: string | null, limite?: number): string {
     .replace(/-{3,}/g, ' ')
     .replace(/especifica\S*\s+detalhes/gi, ' ')
     .replace(/\s+([.,])/g, '$1')
+    .replace(/\.{2,}/g, '.')
     .replace(/\s+/g, ' ')
     .trim()
   if (limite && t.length > limite) {

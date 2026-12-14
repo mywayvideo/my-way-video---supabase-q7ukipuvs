@@ -78,6 +78,7 @@ const EXCLUIR_ROBOTS = [
   '/admin/sku-standardization',
   '/dashboard',
   '/dashboard-admin',
+  '/products',
   '/products/new',
   '/products/edit',
   '/cart',
@@ -108,6 +109,9 @@ type Produto = {
   m?: string | null
   c?: string | null
   s?: string | null
+  w?: number | null
+  dim?: string | null
+  ncm?: string | null
 }
 type Categoria = { id: string; n: string; d?: string | null; q?: number }
 
@@ -116,12 +120,11 @@ function limpar(texto?: string | null, limite?: number): string {
   if (!texto) return ''
   let t = String(texto)
     .replace(/<[^>]+>/g, ' ')
-    // tabela markdown da ficha técnica: "| Especificação | Detalhes |"
     .replace(/\|/g, ' ')
-    // negrito/itálico/código do markdown
     .replace(/[*_`#]+/g, '')
     // linhas que são só separador de tabela (---|---)
     .replace(/-{3,}/g, ' ')
+    .replace(/especifica[^\s]*o\s+detalhes/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   if (limite && t.length > limite) {
@@ -143,6 +146,47 @@ function esc(s: string): string {
 
 function jsonldTag(obj: Record<string, unknown>): string {
   return `<script type="application/ld+json">${JSON.stringify(obj).replace(/<\//g, '<\\/')}</script>`
+}
+
+/**
+ * Dimensões em dado estruturado.
+ *
+ * POR QUE (12/12/2026, ordem do Patrick em klvlvza22lobs7e): peso, dimensões e
+ * NCM já aparecem na ficha técnica da página e NADA muda no visual — o que ele
+ * pediu é que esses mesmos valores entrem no JSON-LD (Schema.org Product), em
+ * correspondência absoluta com o que o visitante lê.
+ *
+ * O banco guarda peso em LIBRAS e dimensões em POLEGADAS, que é como a ficha
+ * exibe por padrão (alternador IMP). A string de dimensão às vezes já traz a
+ * unidade ("… mm", "… in", com aspas); nesse caso a unidade vem dela, senão é
+ * polegada. Formato fora de NxNxN ("N/A", "Not specified", um número só) não
+ * vira dado estruturado — inventar medida é pior que não ter.
+ */
+function medidas(dim?: string | null): { l: number; w: number; h: number; u: string } | null {
+  if (!dim) return null
+  const texto = String(dim).trim()
+  if (!texto || /not\s*spec|n\/?a|sob consulta|indispon/i.test(texto)) return null
+  const numeros = texto.match(/\d+(?:[.,]\d+)?/g)
+  if (!numeros || numeros.length !== 3) return null
+  const [l, w, h] = numeros.map((n) => parseFloat(n.replace(',', '.')))
+  if (![l, w, h].every((v) => isFinite(v) && v > 0 && v < 1000)) return null
+  const unidade = /mm/i.test(texto) ? 'MMT' : 'INH'
+  return { l, w, h, u: unidade }
+}
+
+/** NCM com a mesma máscara da ficha (####.##.##) */
+function ncmFormatado(ncm?: string | null): string {
+  if (!ncm) return ''
+  const d = String(ncm).replace(/\D/g, '')
+  if (d.length !== 8) return ''
+  return `${d.slice(0, 4)}.${d.slice(4, 6)}.${d.slice(6, 8)}`
+}
+
+/** peso em libras, como a ficha exibe */
+function pesoLibras(w?: number | null): number | null {
+  const n = Number(w)
+  if (!isFinite(n) || n <= 0 || n > 5000) return null
+  return Math.round(n * 100) / 100
 }
 
 /**
@@ -255,7 +299,7 @@ async function carregarCatalogo(): Promise<{
 
   const brutos = await buscar(
     'products',
-    'id,name,image_url,description,technical_info,sku,manufacturer:manufacturers(name),category:categories(name)',
+    'id,name,image_url,description,technical_info,sku,weight,dimensions,ncm,manufacturer:manufacturers(name),category:categories(name)',
     'is_discontinued=not.is.true',
   )
   const produtos: Produto[] = brutos.map((p) => ({
@@ -267,6 +311,9 @@ async function carregarCatalogo(): Promise<{
     m: p.manufacturer?.name || '',
     c: p.category?.name || '',
     s: p.sku || '',
+    w: p.weight,
+    dim: p.dimensions,
+    ncm: p.ncm,
   }))
   const cats = await buscar('categories', 'id,name,description', '')
   const contagem: Record<string, number> = {}
@@ -344,6 +391,26 @@ export function seoPages(): Plugin {
         if (p.s) ld.sku = p.s
         if (p.m) ld.brand = { '@type': 'Brand', name: p.m }
         if (p.c) ld.category = p.c
+
+        // peso, dimensões e NCM como dado estruturado (ordem do Patrick, 12/12/2026).
+        // Mesmo valor que a ficha mostra: peso em libras, dimensões na unidade
+        // que a string traz (polegada por padrão) e NCM com a máscara ####.##.##.
+        const lb = pesoLibras(p.w)
+        if (lb !== null) ld.weight = { '@type': 'QuantitativeValue', value: lb, unitCode: 'LBR' }
+
+        const dim = medidas(p.dim)
+        if (dim) {
+          ld.width = { '@type': 'QuantitativeValue', value: dim.w, unitCode: dim.u }
+          ld.depth = { '@type': 'QuantitativeValue', value: dim.l, unitCode: dim.u }
+          ld.height = { '@type': 'QuantitativeValue', value: dim.h, unitCode: dim.u }
+        }
+
+        const ncm = ncmFormatado(p.ncm)
+        if (ncm) {
+          ld.additionalProperty = [
+            { '@type': 'PropertyValue', name: 'NCM', value: ncm, propertyID: 'BR-NCM' },
+          ]
+        }
 
         gravar(
           path.join(destino, 'product', p.id, 'index.html'),

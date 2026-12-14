@@ -24,6 +24,7 @@ type LinhaPainel = {
   dia: string
   sessoes: number | null
   sessoes_organicas: number | null
+  usuarios_totais: number | null
   usuarios_ativos: number | null
   pageviews: number | null
   busca_interna: number | null
@@ -198,6 +199,13 @@ export function PainelMedicaoSeo() {
           icone={<TrendingUp className="w-4 h-4" />}
         />
         <Indicador
+          titulo="Visitantes únicos"
+          valor={br(hoje.usuarios_totais)}
+          origem="Google Analytics"
+          ajuda="Pessoas distintas que abriram o site no dia — metrica totalUsers do GA4."
+          icone={<Users className="w-4 h-4" />}
+        />
+        <Indicador
           titulo="Cliques no Google"
           valor={br(totalCliques)}
           origem="Search Console"
@@ -264,6 +272,7 @@ export function PainelMedicaoSeo() {
                 <TableRow>
                   <TableHead>Dia</TableHead>
                   <TableHead className="text-right">Sessões</TableHead>
+                  <TableHead className="text-right">Visitantes únicos</TableHead>
                   <TableHead className="text-right">Orgânicas</TableHead>
                   <TableHead className="text-right">Buscas</TableHead>
                   <TableHead className="text-right">Produtos</TableHead>
@@ -278,6 +287,7 @@ export function PainelMedicaoSeo() {
                   <TableRow key={l.dia}>
                     <TableCell className="font-mono">{diaBR(l.dia)}</TableCell>
                     <TableCell className="text-right">{br(l.sessoes)}</TableCell>
+                    <TableCell className="text-right">{med(l.usuarios_totais)}</TableCell>
                     <TableCell className="text-right">{br(l.sessoes_organicas)}</TableCell>
                     <TableCell className="text-right">{br(l.busca_interna)}</TableCell>
                     <TableCell className="text-right">{br(l.ver_produto)}</TableCell>

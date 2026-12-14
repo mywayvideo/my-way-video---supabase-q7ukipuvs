@@ -124,7 +124,8 @@ function limpar(texto?: string | null, limite?: number): string {
     .replace(/[*_`#]+/g, '')
     // linhas que são só separador de tabela (---|---)
     .replace(/-{3,}/g, ' ')
-    .replace(/especifica[^\s]*o\s+detalhes/gi, ' ')
+    .replace(/especifica\S*\s+detalhes/gi, ' ')
+    .replace(/\s+([.,])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
   if (limite && t.length > limite) {

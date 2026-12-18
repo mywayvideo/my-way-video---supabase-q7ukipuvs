@@ -117,6 +117,7 @@ export function BatchPriceBrlModal({ isOpen, onClose, onSuccess }: Props) {
         effectivePrice,
         Number(p.weight) || 0,
         priceSettings,
+        (p as any).is_digital_download === true,
       )
       return { ...p, new_price_brl: newBrl > 0 ? newBrl : null }
     })

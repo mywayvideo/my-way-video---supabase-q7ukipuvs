@@ -35,7 +35,11 @@ import { AIConsultantModal } from '@/components/AIConsultantModal'
 import { ImageWithFallback } from '@/components/ImageWithFallback'
 import { ProductPrice } from '@/components/ProductPrice'
 import { useProductDiscount } from '@/hooks/useProductDiscount'
-import { type PriceSettingsData, type ExchangeRateData } from '@/utils/pricing-engine'
+import {
+  type PriceSettingsData,
+  type ExchangeRateData,
+  DIGITAL_SHIPPING_RATE,
+} from '@/utils/pricing-engine'
 import { useFavorites } from '@/hooks/useFavorites'
 import { useHeartAnimation } from '@/hooks/useHeartAnimation'
 import { useAuthState } from '@/hooks/useAuthState'
@@ -218,10 +222,14 @@ export default function Product() {
     (priceUsd: number, weightLb: number) => {
       if (!priceUsd || exchangeRate === 0 || !priceSettings) return null
 
-      if (!weightLb || weightLb <= 0) return null
+      const digital = (product as any)?.is_digital_download === true
+      // software digital nao tem frete fisico: peso deixa de ser exigido
+      if (!digital && (!weightLb || weightLb <= 0)) return null
 
-      const weight_kg = (weightLb + priceSettings.weight_margin) / 2.20462
-      const freight_usd = weight_kg * priceSettings.freight_per_kg_usd
+      const freight_usd = digital
+        ? priceUsd * DIGITAL_SHIPPING_RATE
+        : ((weightLb + priceSettings.weight_margin) / 2.20462) * priceSettings.freight_per_kg_usd
+
       const total_usd = (priceUsd + freight_usd) / priceSettings.markup
 
       const total_brl = total_usd * exchangeRate
@@ -230,7 +238,7 @@ export default function Product() {
 
       return { total_brl, freight_brl, product_brl }
     },
-    [priceSettings, exchangeRate],
+    [priceSettings, exchangeRate, product],
   )
 
   const priceBrlResult = useMemo(() => {

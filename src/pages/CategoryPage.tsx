@@ -38,8 +38,16 @@ export default function CategoryPage() {
           .maybeSingle()
         if (!cancelado && data?.name) setNomeCategoria(data.name)
 
-        const mfrs = await catalogBrowseService.getManufacturersForCategory(id)
-        if (!cancelado) setFabricantes(mfrs)
+        const mfrs = await catalogBrowseService.getManufacturersForCategory(
+          id,
+          aba === 'produtos' ? false : true,
+        )
+        if (!cancelado) {
+          setFabricantes(mfrs)
+          // fabricante selecionado que não existe na aba nova deixa de filtrar
+          const ids = new Set(mfrs.map((m) => m.id))
+          setSelecionados((atual) => atual.filter((x) => ids.has(x)))
+        }
       } catch (e: any) {
         if (!cancelado) setErro(e?.message || 'Não foi possível carregar a categoria.')
       }
@@ -47,7 +55,7 @@ export default function CategoryPage() {
     return () => {
       cancelado = true
     }
-  }, [id])
+  }, [id, aba])
 
   // produtos + acessórios: refaz a consulta quando filtro ou ordem mudam
   useEffect(() => {
@@ -159,7 +167,7 @@ export default function CategoryPage() {
         </button>
       </div>
 
-      {aba === 'produtos' && totalFabricantes > 1 && (
+      {totalFabricantes > 1 && (
         <div className="cat-toolbar">
           <span className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
             Fabricante

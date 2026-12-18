@@ -4,6 +4,7 @@ import { calculateFinalPrice } from '@/utils/pricing'
 import {
   calculateTotalUSDFromValues,
   calculateBRLFromUSD,
+  isDigitalDownload,
   type PriceSettingsData,
   type ExchangeRateData,
 } from '@/utils/pricing-engine'
@@ -88,8 +89,11 @@ export function usePricing(product: any) {
   const weight = Number(product.weight) || 0
 
   const calculateBRL = (baseUsd: number, weightLb: number) => {
-    if (!priceSettings || !exchangeRate || baseUsd <= 0 || weightLb <= 0) return 0
-    const totalUSD = calculateTotalUSDFromValues(baseUsd, weightLb, priceSettings)
+    if (!priceSettings || !exchangeRate || baseUsd <= 0) return 0
+    const digital = isDigitalDownload(product)
+    // software digital nao depende de peso: a formula usa 20% da venda
+    if (!digital && weightLb <= 0) return 0
+    const totalUSD = calculateTotalUSDFromValues(baseUsd, weightLb, priceSettings, digital)
     if (totalUSD <= 0) return 0
     return calculateBRLFromUSD(totalUSD, exchangeRate)
   }
@@ -114,7 +118,8 @@ export function usePricing(product: any) {
     }
   } else if (baseUsaPrice > 0) {
     primaryPrice = { label: 'USA', value: baseUsaPrice, currency: 'USD' }
-    if (weight > 0) {
+    // software digital tem preco Brasil mesmo sem peso: a formula usa 20% da venda
+    if (weight > 0 || isDigitalDownload(product)) {
       secondaryPrice = {
         label: 'Brasil',
         value: calculateBRL(baseUsaPrice, weight),
@@ -122,6 +127,5 @@ export function usePricing(product: any) {
       }
     }
   }
-
   return { primaryPrice, secondaryPrice, baseUsaPrice, isLoading }
 }

@@ -636,6 +636,28 @@ export default function NewProductPage() {
                   />
                   <FormField
                     control={form.control}
+                    name="is_digital_download"
+                    render={({ field }) => (
+                      <FormItem className="flex items-center space-x-3 space-y-0 pt-1 md:col-span-2">
+                        <FormControl>
+                          <Checkbox
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                            disabled={isBusy}
+                          />
+                        </FormControl>
+                        <FormLabel className="cursor-pointer">
+                          Software entregue por download (sem dongle)
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            Marque só para licença digital: o preço Brasil usa 20% do preço de venda
+                            no lugar do frete por peso.
+                          </span>
+                        </FormLabel>
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
                     name="website_url"
                     render={({ field }) => (
                       <FormItem className="md:col-span-2">

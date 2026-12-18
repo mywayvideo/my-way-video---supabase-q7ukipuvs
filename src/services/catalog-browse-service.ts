@@ -100,15 +100,27 @@ export async function getCategoriesWithCounts(): Promise<CategoryWithCount[]> {
   )
 }
 
-/** Produtos com contagem por fabricante dentro de UMA categoria. */
+/**
+ * Produtos com contagem por fabricante dentro de UMA categoria e de UMA aba.
+ *
+ * REGRA (Lara, 18/12/2026): a fileira de fabricante contava a categoria
+ * inteira (301) enquanto a lista mostrava a aba ativa (Produtos 198).
+ * A contagem tem de ser a mesma da lista: por isso o filtro de acessório
+ * entra na consulta e o total por fabricante bate com o da aba.
+ */
 export async function getManufacturersForCategory(
   categoryId: string,
+  isAccessory?: boolean,
 ): Promise<ManufacturerWithCount[]> {
-  const { data, error } = await escopoAtivo(
+  let query = escopoAtivo(
     supabase
       .from('products')
       .select('manufacturer_id, manufacturer:manufacturers(id, name)') as any,
   ).eq('category_id', categoryId)
+
+  if (isAccessory !== undefined) query = query.eq('is_accessory', isAccessory)
+
+  const { data, error } = await query
 
   if (error) throw error
 

@@ -1,4 +1,8 @@
-import { calculateTotalUSDFromValues, calculateBRLFromUSD } from '@/utils/pricing-engine'
+import {
+  calculateTotalUSDFromValues,
+  calculateBRLFromUSD,
+  isDigitalDownload,
+} from '@/utils/pricing-engine'
 
 export interface PriceSettings {
   markup: number
@@ -17,17 +21,26 @@ export function calculatePriceBRL(
   discountPercentage: number | null | undefined,
   priceSettings: PriceSettings | null,
   exchangeRate: ExchangeRateSettings | null,
+  product?: any,
 ): number | null {
-  if (!priceUsd || priceUsd <= 0 || !weight || weight <= 0 || !priceSettings || !exchangeRate) {
-    return null
-  }
+  const digital = product ? isDigitalDownload(product) : false
+
+  if (!priceUsd || priceUsd <= 0) return null
+  if (!digital && (!weight || weight <= 0)) return null
+  if (!priceSettings || !exchangeRate) return null
 
   let effectivePriceUsd = priceUsd
   if (discountPercentage && discountPercentage > 0) {
     effectivePriceUsd = priceUsd * (1 - discountPercentage / 100)
   }
 
-  const totalUSD = calculateTotalUSDFromValues(effectivePriceUsd, weight, priceSettings)
+  // digital: 20% do preco de venda no lugar do frete por peso (18/12/2026)
+  const totalUSD = calculateTotalUSDFromValues(
+    effectivePriceUsd,
+    Number(weight) || 0,
+    priceSettings,
+    digital,
+  )
   if (totalUSD <= 0) return null
 
   const brlValue = calculateBRLFromUSD(totalUSD, exchangeRate)

@@ -2,6 +2,7 @@ import { calculateFinalPrice } from './pricing'
 import {
   calculateTotalUSDFromValues,
   calculateBRLFromUSD,
+  isDigitalDownload,
   type PriceSettingsData,
   type ExchangeRateData,
 } from './pricing-engine'
@@ -25,6 +26,7 @@ export function getEligibilityAndPrice(
   const price_usa = calculateFinalPrice(product)
   const weight = safeNum(product?.weight)
   const price_nationalized_sales = safeNum(product?.price_nationalized_sales)
+  const digital = isDigitalDownload(product)
 
   if (destination === 'brasil') {
     if (price_nationalized_sales > 0) {
@@ -39,11 +41,12 @@ export function getEligibilityAndPrice(
       } else {
         price = price_nationalized_sales
       }
-    } else if (price_usa > 0 && weight > 0 && priceSettings && exchangeRate) {
+    } else if (price_usa > 0 && (weight > 0 || digital) && priceSettings && exchangeRate) {
+      // software digital entrega por download: nao exige peso (18/12/2026)
       eligible = true
       currency = 'BRL'
-      rule = 'B'
-      const totalUSD = calculateTotalUSDFromValues(price_usa, weight, priceSettings)
+      rule = digital ? 'D' : 'B'
+      const totalUSD = calculateTotalUSDFromValues(price_usa, weight, priceSettings, digital)
       price = calculateBRLFromUSD(totalUSD, exchangeRate)
     } else {
       eligible = false

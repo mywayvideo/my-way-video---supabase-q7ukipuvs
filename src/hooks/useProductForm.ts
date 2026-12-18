@@ -46,6 +46,7 @@ const productSchema = z.object({
     .transform((v) => (typeof v === 'string' ? v : v ? JSON.stringify(v, null, 2) : '')),
   is_discontinued: z.boolean().catch(false).default(false),
   is_accessory: z.boolean().catch(false).default(false),
+  is_digital_download: z.boolean().catch(false).default(false),
   manual_related_ids: z.array(z.string()).catch([]).default([]),
   ai_related_ids: z.array(z.string()).catch([]).default([]),
   price_usa_rebate: z.preprocess(
@@ -114,6 +115,7 @@ export function useProductForm(props?: UseProductFormProps) {
       technical_info: '',
       is_discontinued: false,
       is_accessory: false,
+      is_digital_download: false,
       manual_related_ids: [],
       ai_related_ids: [],
       price_usa_rebate: null,
@@ -181,6 +183,7 @@ export function useProductForm(props?: UseProductFormProps) {
         technical_info: props.initialData.technical_info || '',
         is_discontinued: props.initialData.is_discontinued || false,
         is_accessory: props.initialData.is_accessory || false,
+        is_digital_download: (props.initialData as any).is_digital_download || false,
         manual_related_ids: props.initialData.manual_related_ids || [],
         ai_related_ids: props.initialData.ai_related_ids || [],
         price_usa_rebate: props.initialData.price_usa_rebate ?? null,
@@ -227,6 +230,7 @@ export function useProductForm(props?: UseProductFormProps) {
               technical_info: data.technical_info || '',
               is_discontinued: data.is_discontinued || false,
               is_accessory: (data as any).is_accessory || false,
+              is_digital_download: (data as any).is_digital_download || false,
               manual_related_ids: data.manual_related_ids || [],
               ai_related_ids: data.ai_related_ids || [],
               price_usa_rebate: data.price_usa_rebate ?? null,
@@ -252,6 +256,7 @@ export function useProductForm(props?: UseProductFormProps) {
   const weight = form.watch('weight')
   const price_usa_rebate = form.watch('price_usa_rebate')
   const date_rebate = form.watch('date_rebate')
+  const watch_is_digital = form.watch('is_digital_download')
 
   useEffect(() => {
     const updateBrl = async () => {
@@ -271,8 +276,9 @@ export function useProductForm(props?: UseProductFormProps) {
       }
 
       const w = Number(weight) || 0
+      const digital = !!watch_is_digital
 
-      if (effectivePrice > 0 && w > 0) {
+      if (effectivePrice > 0 && (w > 0 || digital)) {
         try {
           const { data: settings } = await supabase
             .from('price_settings')
@@ -281,11 +287,16 @@ export function useProductForm(props?: UseProductFormProps) {
             .maybeSingle()
 
           if (settings) {
-            const totalUSD = calculateTotalUSDFromValues(effectivePrice, w, {
-              markup: Number(settings.markup) || 0,
-              freight_per_kg_usd: Number(settings.freight_per_kg_usd) || 0,
-              weight_margin: Number(settings.weight_margin) || 0,
-            })
+            const totalUSD = calculateTotalUSDFromValues(
+              effectivePrice,
+              w,
+              {
+                markup: Number(settings.markup) || 0,
+                freight_per_kg_usd: Number(settings.freight_per_kg_usd) || 0,
+                weight_margin: Number(settings.weight_margin) || 0,
+              },
+              digital,
+            )
             if (totalUSD > 0) {
               form.setValue('price_brl', totalUSD, { shouldDirty: true })
             }
@@ -297,7 +308,7 @@ export function useProductForm(props?: UseProductFormProps) {
     }
     const debounce = setTimeout(updateBrl, 800)
     return () => clearTimeout(debounce)
-  }, [price_usa, price_usa_rebate, date_rebate, weight, form])
+  }, [price_usa, price_usa_rebate, date_rebate, weight, watch_is_digital, form])
 
   const handleExtractUrl = async (rawUrl: string) => {
     if (!rawUrl || !rawUrl.startsWith('http'))

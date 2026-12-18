@@ -2,6 +2,16 @@ import { calculateFinalPrice } from './pricing'
 
 export const LBS_TO_KG_RATIO = 2.20462
 
+/**
+ * Frete de software digital, sobre o preco de venda.
+ *
+ * Regra do Patrick (18/12/2026): licenca entregue por download nao tem
+ * despacho fisico, entao o termo "peso x frete por quilo" e substituido por
+ * um custo fixo de 20% do preco de venda. Tem de espelhar
+ * public.digital_shipping_rate() no banco, que e quem grava price_brl.
+ */
+export const DIGITAL_SHIPPING_RATE = 0.2
+
 export interface PriceSettingsData {
   markup: number
   freight_per_kg_usd: number
@@ -29,12 +39,24 @@ export function calculateShippingCostUSD(
   return weightKG * freightPerKgUsd
 }
 
+/** Software entregue por download (sem dongle, sem despacho fisico). */
+export function isDigitalDownload(product: any): boolean {
+  return product?.is_digital_download === true
+}
+
 export function calculateTotalUSD(
   product: any,
   settings: Pick<PriceSettingsData, 'markup' | 'freight_per_kg_usd' | 'weight_margin'>,
 ): number {
   const priceUSD = calculateFinalPrice(product)
   if (priceUSD <= 0) return 0
+
+  if (settings.markup <= 0) return 0
+
+  // digital: 20% do preco de venda no lugar do frete por peso; peso irrelevante
+  if (isDigitalDownload(product)) {
+    return (priceUSD * (1 + DIGITAL_SHIPPING_RATE)) / settings.markup
+  }
 
   const weightLbs = Number(product?.weight) || 0
   if (weightLbs <= 0) return 0
@@ -45,7 +67,6 @@ export function calculateTotalUSD(
     settings.weight_margin,
   )
 
-  if (settings.markup <= 0) return 0
   return (priceUSD + shipping) / settings.markup
 }
 
@@ -53,8 +74,16 @@ export function calculateTotalUSDFromValues(
   priceUSD: number,
   weightLbs: number,
   settings: Pick<PriceSettingsData, 'markup' | 'freight_per_kg_usd' | 'weight_margin'>,
+  digital: boolean = false,
 ): number {
-  if (priceUSD <= 0 || weightLbs <= 0) return 0
+  if (priceUSD <= 0) return 0
+  if (settings.markup <= 0) return 0
+
+  if (digital) {
+    return (priceUSD * (1 + DIGITAL_SHIPPING_RATE)) / settings.markup
+  }
+
+  if (weightLbs <= 0) return 0
 
   const shipping = calculateShippingCostUSD(
     weightLbs,
@@ -62,7 +91,6 @@ export function calculateTotalUSDFromValues(
     settings.weight_margin,
   )
 
-  if (settings.markup <= 0) return 0
   return (priceUSD + shipping) / settings.markup
 }
 

@@ -57,6 +57,7 @@ export interface CatalogProduct {
   category_id: string | null
   manufacturer_id: string | null
   weight: number | null
+  is_digital_download: boolean | null
   manufacturer: { id: string; name: string } | null
 }
 
@@ -149,7 +150,8 @@ export async function getProductsByCategory(opts: {
   let query = (supabase.from('products') as any).select(
     'id, name, sku, image_url, price_usd, price_brl, price_nationalized_sales, ' +
       'price_nationalized_cost, price_nationalized_currency, stock, is_discontinued, ' +
-      'category, category_id, manufacturer_id, weight, manufacturer:manufacturers(id, name)',
+      'category, category_id, manufacturer_id, weight, is_digital_download, ' +
+      'manufacturer:manufacturers(id, name)',
   )
 
   if (!opts.includeDiscontinued) query = escopoAtivo(query)

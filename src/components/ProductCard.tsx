@@ -169,7 +169,9 @@ export function ProductCard({
   const hasAnyPrice = isNationalized || hasUsaPrice
 
   const estimatedBrlPrice =
-    !isNationalized && hasUsaPrice && weight > 0 ? secondaryPrice?.value : null
+    !isNationalized && hasUsaPrice && (weight > 0 || product?.is_digital_download === true)
+      ? secondaryPrice?.value
+      : null
 
   let mainPriceVal: number | null = null
   let mainOriginalVal: number | null = null

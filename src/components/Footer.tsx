@@ -2,6 +2,13 @@ import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase/client'
 import { MapPin, Mail, Instagram, Facebook, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { usePolicyLanguage } from '@/hooks/use-policy-language'
+import type { PolicyLanguage } from '@/hooks/use-policy-language'
+import { termsOfServiceContent } from '@/content/legal/termsOfService'
+import { privacyPolicyContent } from '@/content/legal/privacyPolicy'
+import { refundPolicyContent } from '@/content/legal/refundPolicy'
+import { shippingPolicyContent } from '@/content/legal/shippingPolicy'
+import type { PolicyContentByLanguage } from '@/content/legal/types'
 
 function WhatsAppIcon({ className }: { className?: string }) {
   return (
@@ -11,7 +18,65 @@ function WhatsAppIcon({ className }: { className?: string }) {
   )
 }
 
+interface FooterTexts {
+  availableWorldwide: string
+  explore: string
+  favorites: string
+  home: string
+  legal: string
+  contact: string
+  whatsapp: string
+  email: string
+  address: string
+  infoUnavailable: string
+  allRightsReserved: string
+  privacy: string
+  terms: string
+}
+
+const FOOTER_TEXTS: Record<PolicyLanguage, FooterTexts> = {
+  en: {
+    availableWorldwide: 'Available worldwide',
+    explore: 'Explore',
+    favorites: 'Favorites',
+    home: 'Home',
+    legal: 'Legal',
+    contact: 'Contact',
+    whatsapp: 'WhatsApp',
+    email: 'Email',
+    address: 'Address',
+    infoUnavailable: 'Information not available.',
+    allRightsReserved: 'All rights reserved.',
+    privacy: 'Privacy',
+    terms: 'Terms',
+  },
+  pt: {
+    availableWorldwide: 'Disponível no mundo inteiro',
+    explore: 'Explore',
+    favorites: 'Favoritos',
+    home: 'Início',
+    legal: 'Jurídico',
+    contact: 'Contato',
+    whatsapp: 'WhatsApp',
+    email: 'E-mail',
+    address: 'Endereço',
+    infoUnavailable: 'Informação não disponível.',
+    allRightsReserved: 'Todos os direitos reservados.',
+    privacy: 'Privacidade',
+    terms: 'Termos',
+  },
+}
+
+const FOOTER_POLICY_LINKS: { path: string; content: PolicyContentByLanguage }[] = [
+  { path: '/privacy-policy', content: privacyPolicyContent },
+  { path: '/terms-of-service', content: termsOfServiceContent },
+  { path: '/refund-policy', content: refundPolicyContent },
+  { path: '/shipping-policy', content: shippingPolicyContent },
+]
+
 export function Footer() {
+  const { language } = usePolicyLanguage()
+  const t = FOOTER_TEXTS[language]
   const [aboutContent, setAboutContent] = useState('')
   const [address, setAddress] = useState('')
   const [whatsapp, setWhatsapp] = useState('')
@@ -118,7 +183,7 @@ export function Footer() {
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                 </span>
                 <span className="text-xs font-semibold tracking-widest uppercase text-zinc-300">
-                  Available worldwide
+                  {t.availableWorldwide}
                 </span>
               </div>
 
@@ -173,12 +238,12 @@ export function Footer() {
             {/* Quick Links */}
             <div className="space-y-8">
               <h4 className="text-xs font-bold tracking-[0.25em] text-zinc-500 uppercase">
-                Explore
+                {t.explore}
               </h4>
               <nav className="flex flex-col gap-5">
                 {[
-                  { name: 'Favorites', path: '/favorites' },
-                  { name: 'Home', path: '/' },
+                  { name: t.favorites, path: '/favorites' },
+                  { name: t.home, path: '/' },
                 ].map((link) => (
                   <Link
                     key={link.name}
@@ -197,22 +262,17 @@ export function Footer() {
 
               <div className="pt-6">
                 <h4 className="text-xs font-bold tracking-[0.25em] text-zinc-500 uppercase mb-6">
-                  Legal
+                  {t.legal}
                 </h4>
                 <nav className="flex flex-col gap-4">
-                  {[
-                    { name: 'Privacy Policy', path: '/privacy-policy' },
-                    { name: 'Terms of Service', path: '/terms-of-service' },
-                    { name: 'Refund Policy', path: '/refund-policy' },
-                    { name: 'Shipping Policy', path: '/shipping-policy' },
-                  ].map((link) => (
+                  {FOOTER_POLICY_LINKS.map((link) => (
                     <Link
-                      key={link.name}
+                      key={link.path}
                       to={link.path}
                       onClick={() => window.scrollTo(0, 0)}
                       className="text-zinc-400 hover:text-zinc-100 transition-colors duration-300 w-fit"
                     >
-                      {link.name}
+                      {link.content[language].title}
                     </Link>
                   ))}
                 </nav>
@@ -222,7 +282,7 @@ export function Footer() {
             {/* Contact Info */}
             <div className="space-y-8">
               <h4 className="text-xs font-bold tracking-[0.25em] text-zinc-500 uppercase">
-                Contact
+                {t.contact}
               </h4>
               <div className="space-y-6 text-zinc-300 font-medium">
                 {loading ? (
@@ -240,7 +300,7 @@ export function Footer() {
                         </div>
                         <div className="flex flex-col">
                           <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-bold">
-                            WhatsApp
+                            {t.whatsapp}
                           </span>
                           <span className="text-zinc-400 group-hover:text-zinc-200 transition-colors duration-300">
                             {whatsapp}
@@ -255,7 +315,7 @@ export function Footer() {
                         </div>
                         <div className="flex flex-col">
                           <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-bold">
-                            Email
+                            {t.email}
                           </span>
                           <span className="text-zinc-400 group-hover:text-zinc-200 transition-colors duration-300">
                             {email}
@@ -270,7 +330,7 @@ export function Footer() {
                         </div>
                         <div className="flex flex-col">
                           <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-bold mb-1">
-                            Address
+                            {t.address}
                           </span>
                           <span className="leading-relaxed text-zinc-400 group-hover:text-zinc-200 transition-colors duration-300 whitespace-pre-line">
                             {address}
@@ -279,7 +339,7 @@ export function Footer() {
                       </div>
                     )}
                     {!address && !whatsapp && !email && (
-                      <p className="italic text-zinc-600">Information not available.</p>
+                      <p className="italic text-zinc-600">{t.infoUnavailable}</p>
                     )}
                   </>
                 )}
@@ -297,21 +357,23 @@ export function Footer() {
 
         {/* Bottom Bar */}
         <div className="absolute bottom-0 left-0 right-0 p-6 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs font-semibold text-zinc-600 uppercase tracking-widest w-full">
-          <p>© {new Date().getFullYear()} My Way Video. All rights reserved.</p>
+          <p>
+            © {new Date().getFullYear()} My Way Video. {t.allRightsReserved}
+          </p>
           <div className="flex gap-8">
             <Link
               to="/privacy-policy"
               onClick={() => window.scrollTo(0, 0)}
               className="hover:text-white transition-colors duration-300"
             >
-              Privacy
+              {t.privacy}
             </Link>
             <Link
               to="/terms-of-service"
               onClick={() => window.scrollTo(0, 0)}
               className="hover:text-white transition-colors duration-300"
             >
-              Terms
+              {t.terms}
             </Link>
           </div>
         </div>

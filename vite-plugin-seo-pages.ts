@@ -452,8 +452,8 @@ export function seoPages(): Plugin {
         [
           '/terms-of-service',
           '0.3',
-          'Termos de Uso | My Way Video',
-          'Termos de uso do site e das compras na My Way Video.',
+          'Termos de Serviço | My Way Video',
+          'Termos de Serviço do site e das compras na My Way Video.',
         ],
         [
           '/privacy-policy',
@@ -464,8 +464,8 @@ export function seoPages(): Plugin {
         [
           '/refund-policy',
           '0.3',
-          'Política de Devolução | My Way Video',
-          'Regras de devolução, troca e reembolso dos produtos vendidos pela My Way Video.',
+          'Política de Reembolso | My Way Video',
+          'Regras de reembolso, troca e devolução dos produtos vendidos pela My Way Video.',
         ],
         [
           '/shipping-policy',

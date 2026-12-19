@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useLegalSettings } from '@/hooks/use-legal-settings'
 import { usePolicyLanguage } from '@/hooks/use-policy-language'
 import type { PolicyContentByLanguage } from '@/content/legal/types'
@@ -48,6 +49,14 @@ export default function PolicyPage({ content }: PolicyPageProps) {
     month: 'long',
     year: 'numeric',
   })
+
+  // Título da aba idêntico ao título exibido, no idioma ativo — e reagindo à
+  // troca EN|PT. Necessário porque o HTML pré-renderizado (vite-plugin-seo-pages)
+  // entrega cada rota com um <title> fixo em português que não existe no código
+  // ("Termos de Uso", "Política de Devolução"); aqui ele é sobrescrito no cliente.
+  useEffect(() => {
+    document.title = `${policy.title} | My Way Video`
+  }, [policy.title])
 
   const contactLabels =
     language === 'pt'

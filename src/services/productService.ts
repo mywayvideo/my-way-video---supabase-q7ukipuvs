@@ -327,7 +327,7 @@ export const productService = {
       }
     }
 
-    const payload = {
+    const payload: any = {
       name: productData.name,
       sku: finalSku,
       manufacturer_id: productData.manufacturer_id || null,

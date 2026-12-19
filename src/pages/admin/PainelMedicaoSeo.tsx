@@ -96,7 +96,7 @@ export function PainelMedicaoSeo() {
   useEffect(() => {
     let vivo = true
     ;(async () => {
-      const { data, error } = await supabase
+      const { data, error } = await (supabase as any)
         .from('analytics_painel')
         .select('*')
         .order('dia', { ascending: false })
@@ -111,7 +111,7 @@ export function PainelMedicaoSeo() {
       setLinhas((data || []) as LinhaPainel[])
 
       // termos: o que o Search Console registrou (guardado no detalhe do dia)
-      const { data: det } = await supabase
+      const { data: det } = await (supabase as any)
         .from('analytics_snapshots')
         .select('detalhe')
         .eq('fonte', 'gsc')
